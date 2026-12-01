@@ -381,8 +381,10 @@ class YtdlpAdapter:
 
         try:
             # max_retries is the maximum number of *attempts*: always attempt at
-            # least once, and never launch more attempts than configured.
-            attempts = max(1, self._config.max_retries)
+            # least once, and never launch more attempts than configured. When
+            # the service owns the backoff (retry override is set) the adapter
+            # must not stack its own retries on top.
+            attempts = 1 if self._retry_override is not None else max(1, self._config.max_retries)
             for attempt in range(1, attempts + 1):
                 if cancel_event and cancel_event.is_set():
                     self._log("[CANCEL] Download cancelled by user")

@@ -49,6 +49,12 @@ class DownloadQueue:
             video.status = DownloadStatus.QUEUED
             self._queue.append(video)
 
+    def put_front(self, video: Video) -> None:
+        """Re-insert a video at the head of the queue (failed dispatch)."""
+        with self._lock:
+            video.status = DownloadStatus.QUEUED
+            self._queue.appendleft(video)
+
     def get(self) -> Video | None:
         with self._lock:
             if self._queue:

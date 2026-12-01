@@ -478,6 +478,11 @@ class AppController:
         self._download_service.stop()
         self._state_manager.stop_all()
 
+    def close(self) -> None:
+        """Release the library store so SQLite checkpoints its WAL cleanly."""
+        if self._library_store is not None:
+            self._library_store.close()
+
     def download_now(self, video: Video, path: Path | None = None) -> Video:
         self._state_manager.start_download(video)
         return self._download_service.download_now(video, path)
@@ -509,6 +514,7 @@ class AppController:
             max_concurrent=self._max_concurrent(),
             max_retries=self._max_retries(),
             queue_file=self._queue_file,
+            library_store=self._library_store,
         )
         self._download_service.set_output_path(output_path)
         self._setup_download_callbacks()
@@ -554,10 +560,18 @@ class AppController:
 
             notify("YouMuDow", f"Downloaded: {video.title}")
             fmt = video.options.file_format if video.options else "mp3"
+            path = self._resolve_history_path(video, fmt)
+            size = 0
+            try:
+                if path.is_file():
+                    size = path.stat().st_size
+            except OSError:
+                size = 0
             self._history.add(
                 video=video,
-                output_path=str(self._resolve_history_path(video, fmt)),
+                output_path=str(path),
                 file_format=fmt,
+                file_size_bytes=size,
             )
             if self._download_complete_callback:
                 self._download_complete_callback(video)

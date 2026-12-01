@@ -1644,3 +1644,17 @@ def test_get_formats_survives_unparseable_output(adapter):
     result = Mock(returncode=0, stdout="{not json", stderr="")
     with patch("youmudow.adapters.ytdlp_adapter.run_capture", return_value=result):
         assert adapter.get_formats("https://x.test/v") == []
+
+
+def test_retry_override_disables_the_adapter_retry_loop(adapter, tmp_path, sample_video):
+    adapter.set_retry_override(0)
+    calls = []
+
+    def fake_run(args, output_dir, video, cancel_event, log=None):
+        calls.append(1)
+        return (8, "", "boom", None)
+
+    with patch.object(adapter, "_run_process", side_effect=fake_run):
+        adapter.download(sample_video, tmp_path)
+
+    assert len(calls) == 1

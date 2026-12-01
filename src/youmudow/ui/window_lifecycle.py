@@ -60,6 +60,7 @@ class WindowLifecycle:
     def shutdown(self) -> None:
         self.save_settings()
         self._window._controller.stop_downloads()
+        self._window._controller.close()
         self._window.destroy()
 
     def quit(self) -> None:

@@ -205,8 +205,10 @@ class DownloadService:
         """
         if self._queue_file is None and self._library_store is None:
             return
-        self._persist_dirty = True
-        if self._persist_thread is None or not self._persist_thread.is_alive():
+        with self._persist_lock:
+            self._persist_dirty = True
+            start_writer = self._persist_thread is None or not self._persist_thread.is_alive()
+        if start_writer:
             self._persist_thread = threading.Thread(
                 target=self._persist_loop, name="queue-writer", daemon=True
             )
@@ -345,6 +347,7 @@ class DownloadService:
                 return
 
             self._run_event.clear()
+            self._paused.clear()
             workers = list(self._workers)
 
             for worker in workers:
@@ -385,11 +388,16 @@ class DownloadService:
         requeue: list[Video] = []
         for video in still_active:
             if video.status is DownloadStatus.DONE:
+                # Finished just as we stopped: still record it, don't lose it.
+                self._emit_event(DownloadEvent(type=DownloadEventType.COMPLETED, video=video))
                 continue
-            if video.status in (DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED):
-                video.status = DownloadStatus.CANCELLED
-                video.error_message = "Cancelled by shutdown"
-            # Interrupted by shutdown, not by the user: keep it for the next run.
+            if video.status is DownloadStatus.ERROR:
+                # Already failed terminally: retrying it forever is not wanted.
+                continue
+            # DOWNLOADING / QUEUED / CANCELLED: interrupted by shutdown or a
+            # cancel that raced the shutdown, so keep it for the next session.
+            video.status = DownloadStatus.CANCELLED
+            video.error_message = "Cancelled by shutdown"
             requeue.append(video)
 
         persisted = False
@@ -439,7 +447,8 @@ class DownloadService:
             removed.status = DownloadStatus.CANCELLED
             removed.error_message = "Cancelled by user"
             self._emit_event(DownloadEvent(type=DownloadEventType.CANCELLED, video=removed))
-        return True
+            return True
+        return False
 
     def _process_queue(self) -> None:
         while self._run_event.is_set():
@@ -464,6 +473,10 @@ class DownloadService:
             with self._lock:
                 if not self._run_event.is_set():
                     break
+                if len(self._active_downloads) >= self._max_concurrent:
+                    self._queue_event.wait(timeout=0.05)
+                    self._queue_event.clear()
+                    continue
                 worker = idle_workers[0]
                 if worker not in self._workers:
                     continue
@@ -471,7 +484,7 @@ class DownloadService:
                 if video is None:
                     continue
                 if not worker.submit(video):
-                    self._queue.add(video)
+                    self._queue.put_front(video)
                     continue
                 self._persist_queue()
                 self._active_downloads[worker.worker_id] = video
