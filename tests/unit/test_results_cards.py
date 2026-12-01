@@ -1,6 +1,5 @@
 """Tests for the ResultsCards widget."""
 
-import time
 import tkinter as tk
 from unittest.mock import Mock
 

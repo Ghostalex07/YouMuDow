@@ -39,6 +39,7 @@ A modern music & video downloader with real-time progress, persistent configurat
   error") with a one-click **Retry failed**
 - Optional system tray: closing the window can keep the queue running (needs a
   status-notifier host on Linux)
+- Text size (normal/large/huge) and a high-contrast palette in `View`
 - `Help > Export Diagnostics...` writes version, ffmpeg, environment and a
   redacted config into one file for support
 - English and Spanish interface, switchable in `View > Language` (automatic by
