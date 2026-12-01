@@ -53,7 +53,20 @@ def _build_parser() -> argparse.ArgumentParser:
         description="YouMuDow command-line downloader and search tool.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("--config", type=Path, help="use this configuration file")
+    parser.add_argument("-v", "--verbose", action="store_true", help="print yt-dlp chatter")
+    parser.add_argument("-q", "--quiet", action="store_true", help="only print results")
+    parser.add_argument("--no-color", dest="no_color", action="store_true", help="never colour")
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    def _output_flags(target: argparse.ArgumentParser) -> None:
+        # Duplicated on each subcommand so both `--quiet` and `download --quiet`
+        # work; SUPPRESS keeps a root-level value from being overwritten.
+        target.add_argument("-v", "--verbose", action="store_true", default=argparse.SUPPRESS)
+        target.add_argument("-q", "--quiet", action="store_true", default=argparse.SUPPRESS)
+        target.add_argument(
+            "--no-color", dest="no_color", action="store_true", default=argparse.SUPPRESS
+        )
 
     download = subparsers.add_parser("download", help="download a URL or a list of URLs")
     download.add_argument("url", nargs="?", help="video or audio URL")
@@ -116,6 +129,18 @@ def _build_parser() -> argparse.ArgumentParser:
         "--polite",
         action="store_true",
         help="slow down (1M limit and 2s between requests) to avoid YouTube throttling",
+    )
+    download.add_argument(
+        "--dry-run",
+        dest="dry_run",
+        action="store_true",
+        help="describe what would be downloaded without touching the network",
+    )
+    download.add_argument("--proxy", help="route yt-dlp through this proxy")
+    download.add_argument(
+        "--retries",
+        type=int,
+        help="retry a failed download this many times (0-5)",
     )
     download.add_argument(
         "--preset",
@@ -209,6 +234,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     history.add_argument("--json", dest="as_json", action="store_true", help="print JSON")
     history.add_argument(
+        "--clear",
+        action="store_true",
+        help="delete every recorded download",
+    )
+    history.add_argument(
         "--csv",
         type=Path,
         dest="csv_path",
@@ -226,7 +256,7 @@ def _build_parser() -> argparse.ArgumentParser:
     queue.add_argument(
         "queue_command",
         nargs="?",
-        choices=["list", "add"],
+        choices=["list", "add", "run"],
         default="list",
         help="list the queue (default) or add URLs to it",
     )
@@ -248,6 +278,15 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     scan.add_argument("--json", dest="as_json", action="store_true", help="print JSON")
     scan.set_defaults(func=_cmd_library_scan)
+    remove = library_sub.add_parser("remove", help="forget a download or the missing files")
+    remove.add_argument("target", nargs="?", help="URL whose history row should be dropped")
+    remove.add_argument(
+        "--missing",
+        dest="remove_missing",
+        action="store_true",
+        help="drop every entry whose file is gone",
+    )
+    remove.set_defaults(func=_cmd_library_remove)
     stats = library_sub.add_parser("stats", help="totals by month, format and channel")
     stats.add_argument("--json", dest="as_json", action="store_true", help="print JSON")
     stats.set_defaults(func=_cmd_library_stats)
@@ -263,6 +302,13 @@ def _build_parser() -> argparse.ArgumentParser:
     duplicates.add_argument("--json", dest="as_json", action="store_true", help="print JSON")
     duplicates.set_defaults(func=_cmd_library_duplicates)
 
+    completion = subparsers.add_parser("completion", help="print a shell completion script")
+    completion.add_argument("shell", choices=["bash", "zsh", "fish"])
+    completion.set_defaults(func=_cmd_completion)
+
+    update = subparsers.add_parser("update", help="check for a newer YouMuDow release")
+    update.set_defaults(func=_cmd_update)
+
     settings = subparsers.add_parser("settings", help="read or change configuration values")
     settings.add_argument(
         "--set",
@@ -275,6 +321,9 @@ def _build_parser() -> argparse.ArgumentParser:
     settings.add_argument("--get", dest="read_key", help="print one value")
     settings.add_argument("--json", dest="as_json", action="store_true", help="print every value")
     settings.set_defaults(func=_cmd_settings)
+
+    for subparser in subparsers.choices.values():
+        _output_flags(subparser)
 
     return parser
 
@@ -331,7 +380,16 @@ def _resolve_options(args: argparse.Namespace, config: AppConfig) -> DownloadOpt
     if getattr(args, "embed_subs", False):
         options.subtitles = True
         options.embed_subtitles = True
+    if getattr(args, "proxy", None):
+        options.proxy = args.proxy
     return options
+
+
+def _log_printer(args: argparse.Namespace) -> Callable[[str], None]:
+    """yt-dlp chatter, silenced by --quiet."""
+    if getattr(args, "quiet", False):
+        return lambda line: None
+    return print
 
 
 def _maybe_power_off(args: argparse.Namespace, failures: int) -> None:
@@ -388,13 +446,15 @@ def _cmd_download_batch(args: argparse.Namespace, config: AppConfig) -> int:
 
     options = _resolve_options(args, config)
     output_dir = args.output or config.output_path
+    if getattr(args, "dry_run", False):
+        return _describe_plan(args, options, output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     store = _open_cli_store()
 
     service = DownloadService()
     if getattr(args, "concurrent", None):
         service.set_max_concurrent(args.concurrent)
-    service.set_log_callback(lambda line: None if args.as_json else print(line))
+    service.set_log_callback((lambda line: None) if args.as_json else _log_printer(args))
 
     results: list[dict[str, str]] = []
     downloaded = skipped = failed = 0
@@ -475,6 +535,8 @@ def _cmd_download(args: argparse.Namespace, config: AppConfig) -> int:
         return 2
     options = _resolve_options(args, config)
     output_dir = args.output or config.output_path
+    if getattr(args, "dry_run", False):
+        return _describe_plan(args, options, output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if not is_supported_url(args.url):
@@ -484,7 +546,9 @@ def _cmd_download(args: argparse.Namespace, config: AppConfig) -> int:
     service = DownloadService()
     if getattr(args, "concurrent", None):
         service.set_max_concurrent(args.concurrent)
-    service.set_log_callback(print)
+    if getattr(args, "retries", None) is not None:
+        service.set_max_retries(args.retries)
+    service.set_log_callback(_log_printer(args))
 
     def on_progress(percent: float, speed: str) -> None:
         suffix = f" at {speed}" if speed and speed != "Calculating..." else ""
@@ -531,7 +595,7 @@ def _download_playlist(
     on_progress: Callable[[float, str], None],
 ) -> int:
     search = SearchService()
-    search.set_log_callback(print)
+    search.set_log_callback(_log_printer(args))
     videos = search.get_playlist(args.url, min(args.limit, 500))
     if not videos:
         print(f"No videos found in {args.url}", file=sys.stderr)
@@ -565,7 +629,7 @@ def _download_playlist(
 
 def _cmd_search(args: argparse.Namespace, config: AppConfig) -> int:
     service = SearchService()
-    service.set_log_callback(lambda line: None if args.as_json else print(line))
+    service.set_log_callback((lambda line: None) if args.as_json else _log_printer(args))
     results = service.search(args.query, args.limit)
 
     if args.as_json:
@@ -595,6 +659,13 @@ def _cmd_history(args: argparse.Namespace, config: AppConfig) -> int:
     if store is None:
         print("The download history is not available", file=sys.stderr)
         return 1
+    if getattr(args, "clear", False):
+        try:
+            removed = store.clear_history()
+        finally:
+            store.close()
+        print(f"Cleared {removed} entr{'y' if removed == 1 else 'ies'}.")
+        return 0
     try:
         if getattr(args, "search_term", None):
             entries = store.search_history(args.search_term)[: args.limit]
@@ -815,6 +886,142 @@ def _cmd_library_duplicates(args: argparse.Namespace, config: AppConfig) -> int:
     return 0
 
 
+def _describe_plan(args: argparse.Namespace, options: DownloadOptions, output_dir: Path) -> int:
+    """--dry-run: say what would happen, without any network access."""
+    if args.from_file:
+        try:
+            text = Path(args.from_file).read_text(encoding="utf-8")
+        except OSError as exc:
+            print(f"Could not read {args.from_file}: {exc}", file=sys.stderr)
+            return 1
+        urls = parse_url_list(text)
+        label = f"{len(urls)} URL(s) from {args.from_file}"
+        preview = urls[:5]
+    else:
+        label = "1 URL"
+        preview = [args.url] if args.url else []
+    print(f"Would download {label} to {output_dir}")
+    print(f"  format: {options.file_format}  quality: {options.quality}")
+    if options.subtitles:
+        print(f"  subtitles: {options.subtitle_lang}")
+    if options.proxy:
+        print(f"  proxy: {options.proxy}")
+    for url in preview:
+        print(f"  - {url}")
+    return 0
+
+
+def _queue_run(store: LibraryStore, args: argparse.Namespace, config: AppConfig) -> int:
+    """Download everything saved in the queue, then empty it."""
+    from youmudow.services.queue_store import video_from_dict
+
+    videos: list[Video] = []
+    for payload in store.queue_payloads():
+        try:
+            video = video_from_dict(json.loads(payload))
+        except (ValueError, TypeError):
+            continue
+        if video is not None:
+            videos.append(video)
+    if not videos:
+        print("The queue is empty.")
+        return 0
+
+    output_dir = getattr(args, "output", None) or config.output_path
+    output_dir.mkdir(parents=True, exist_ok=True)
+    service = DownloadService()
+    if getattr(args, "concurrent", None):
+        service.set_max_concurrent(args.concurrent)
+    service.set_log_callback(_log_printer(args))
+
+    def on_progress(percent: float, speed: str) -> None:
+        if getattr(args, "quiet", False):
+            return
+        suffix = f" at {speed}" if speed and speed != "Calculating..." else ""
+        print(f"\r[download] {percent:5.1f}%{suffix}", end="", flush=True)
+
+    failures = 0
+    for index, video in enumerate(videos, start=1):
+        print(f"[{index}/{len(videos)}] {video.title}")
+        try:
+            result = service.download_now(video, output_dir, progress_callback=on_progress)
+        except KeyboardInterrupt:
+            print()
+            print("Cancelled", file=sys.stderr)
+            return 130
+        if result.status != DownloadStatus.DONE:
+            failures += 1
+        else:
+            _record_download(store, result)
+    store.replace_queue([])
+    _maybe_power_off(args, failures)
+    return 0 if failures == 0 else 1
+
+
+_COMPLETION_TARGETS = (
+    "download search serve doctor history queue library settings completion update"
+)
+
+
+def _cmd_completion(args: argparse.Namespace, config: AppConfig) -> int:
+    if args.shell == "bash":
+        print(
+            "_youmudow_cli() {\n"
+            f'  COMPREPLY=( $(compgen -W "{_COMPLETION_TARGETS}" -- "${{COMP_WORDS[1]}}") )\n'
+            "}\n"
+            "complete -F _youmudow_cli youmudow-cli"
+        )
+    elif args.shell == "zsh":
+        print(
+            "#compdef youmudow-cli\n"
+            "_youmudow_cli() {\n"
+            f"  _values 'command' {_COMPLETION_TARGETS}\n"
+            "}\n"
+            "compdef _youmudow_cli youmudow-cli"
+        )
+    else:
+        print(f'complete -c youmudow-cli -f -a "{_COMPLETION_TARGETS}"')
+    return 0
+
+
+def _cmd_update(args: argparse.Namespace, config: AppConfig) -> int:
+    from youmudow import __version__
+    from youmudow.services.app_update_service import check_for_update
+
+    release = check_for_update(__version__)
+    if release is None:
+        print(f"YouMuDow {__version__} is up to date.")
+        return 0
+    print(f"Update available: {release.version} (you have {__version__})")
+    print(release.url)
+    return 0
+
+
+def _cmd_library_remove(args: argparse.Namespace, config: AppConfig) -> int:
+    if not args.target and not args.remove_missing:
+        print("Pass a URL or --missing", file=sys.stderr)
+        return 2
+    store = _open_cli_store()
+    if store is None:
+        print("The library is not available", file=sys.stderr)
+        return 1
+    removed = 0
+    try:
+        if args.remove_missing:
+            for entry in store.missing_downloads():
+                store.remove_history(entry)
+                removed += 1
+        else:
+            for entry in store.history():
+                if entry.url == args.target:
+                    store.remove_history(entry)
+                    removed += 1
+    finally:
+        store.close()
+    print(f"Removed {removed} entr{'y' if removed == 1 else 'ies'}.")
+    return 0
+
+
 def _cmd_settings(args: argparse.Namespace, config: AppConfig) -> int:
     from youmudow.app.settings import DEFAULT_SETTINGS, coerce_setting
 
@@ -883,6 +1090,8 @@ def _cmd_queue(args: argparse.Namespace, config: AppConfig) -> int:
     try:
         if args.queue_command == "add":
             return _queue_add(store, args)
+        if args.queue_command == "run":
+            return _queue_run(store, args, config)
         if args.clear:
             store.replace_queue([])
             if not args.as_json:
@@ -943,7 +1152,7 @@ def main(argv: list[str] | None = None) -> int:
     """Entry point for the youmudow-cli script."""
     parser = _build_parser()
     args = parser.parse_args(argv)
-    config = AppConfig()
+    config = AppConfig(path=args.config) if args.config else AppConfig()
     func: CommandFunc = args.func
     return func(args, config)
 

@@ -18,6 +18,15 @@ All notable changes to this project will be documented in this file.
 - CLI: `history --search TEXT` filters by title, channel or path
 - CLI: `doctor --output FILE` writes the diagnostics report next to the console
   summary
+- CLI: `download --dry-run` describes what would be fetched without any network
+  access
+- CLI: global `--config FILE`, `--verbose`, `--quiet` and `--no-color`
+- CLI: `completion bash|zsh|fish` prints a shell completion script
+- CLI: `queue run` downloads the saved queue and empties it
+- CLI: `library remove URL` and `library remove --missing` forget history rows
+- CLI: `history --clear` empties the history
+- CLI: `update` checks whether a newer YouMuDow release exists
+- CLI: `download --proxy URL` and `--retries N`
 
 ## [1.29.0] - 2026-12-01
 

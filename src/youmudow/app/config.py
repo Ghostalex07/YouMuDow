@@ -20,20 +20,24 @@ DEFAULT_CONFIG: dict[str, Any] = dict(DEFAULT_SETTINGS)
 
 
 class AppConfig:
-    def __init__(self) -> None:
+    def __init__(self, path: Path | None = None) -> None:
+        self._path = path
         self._data: dict[str, Any] = copy.deepcopy(DEFAULT_CONFIG)
         self._load()
 
+    def _config_file(self) -> Path:
+        return self._path if self._path is not None else CONFIG_FILE
+
     def _load(self) -> None:
         try:
-            if CONFIG_FILE.exists():
-                with open(CONFIG_FILE, encoding="utf-8") as f:
+            if self._config_file().exists():
+                with open(self._config_file(), encoding="utf-8") as f:
                     stored = json.load(f)
                 if not isinstance(stored, dict):
                     raise ValueError(f"expected a JSON object, got {type(stored).__name__}")
                 self._data = normalize_settings(stored)
         except ValueError as e:
-            backup = backup_corrupt(CONFIG_FILE)
+            backup = backup_corrupt(self._config_file())
             logger.warning(
                 "Corrupted config file (%s), using defaults. Original kept at %s",
                 e,
@@ -44,8 +48,8 @@ class AppConfig:
 
     def save(self) -> None:
         try:
-            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-            write_atomic(CONFIG_FILE, json.dumps(self._data, indent=2))
+            self._config_file().parent.mkdir(parents=True, exist_ok=True)
+            write_atomic(self._config_file(), json.dumps(self._data, indent=2))
         except OSError as e:
             logger.warning("Failed to save config: %s", e)
 

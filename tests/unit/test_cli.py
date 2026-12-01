@@ -784,3 +784,176 @@ class TestDoctorOutput:
         assert cli.main(["doctor", "--output", str(target)]) == 0
         assert target.exists()
         assert target.read_text(encoding="utf-8").startswith("YouMuDow diagnostics")
+
+
+class TestDryRun:
+    def test_dry_run_does_not_touch_the_network(self, capsys):
+        with patch("youmudow.cli.DownloadService") as service_cls:
+            assert cli.main(["download", "https://x.test/v", "--dry-run"]) == 0
+        service_cls.assert_not_called()
+        out = capsys.readouterr().out
+        assert "Would download" in out
+        assert "mp3" in out
+
+    def test_dry_run_reports_a_batch_size(self, tmp_path, capsys):
+        listing = tmp_path / "urls.txt"
+        listing.write_text("https://x.test/1\nhttps://x.test/2\n", encoding="utf-8")
+        with patch("youmudow.cli.DownloadService") as service_cls:
+            assert cli.main(["download", "--from-file", str(listing), "--dry-run"]) == 0
+        service_cls.assert_not_called()
+        assert "2" in capsys.readouterr().out
+
+
+class TestOutputFlags:
+    def test_quiet_suppresses_log_lines_and_progress(self, config, capsys):
+        with (
+            patch("youmudow.cli.SearchService"),
+            patch("youmudow.cli.DownloadService") as service_cls,
+        ):
+            service = service_cls.return_value
+            service.download_now.return_value = Video(
+                title="V", url="https://x.test/v", status=DownloadStatus.DONE
+            )
+            cli.main(["download", "https://x.test/v", "--quiet"])
+        callback = service.set_log_callback.call_args.args[0]
+        callback("chatter")
+        assert "chatter" not in capsys.readouterr().out
+
+    def test_verbose_keeps_log_lines(self, config, capsys):
+        with (
+            patch("youmudow.cli.SearchService"),
+            patch("youmudow.cli.DownloadService") as service_cls,
+        ):
+            service = service_cls.return_value
+            service.download_now.return_value = Video(
+                title="V", url="https://x.test/v", status=DownloadStatus.DONE
+            )
+            cli.main(["download", "https://x.test/v", "--verbose"])
+        callback = service.set_log_callback.call_args.args[0]
+        callback("chatter")
+        assert "chatter" in capsys.readouterr().out
+
+
+class TestConfigFlag:
+    def test_alternate_config_is_used(self, tmp_path, capsys):
+        config_file = tmp_path / "alt.json"
+        config_file.write_text(json.dumps({"format": "flac"}), encoding="utf-8")
+        assert cli.main(["--config", str(config_file), "settings", "--get", "format"]) == 0
+        assert "flac" in capsys.readouterr().out
+
+
+class TestCompletion:
+    @pytest.mark.parametrize("shell", ["bash", "zsh", "fish"])
+    def test_completion_script_is_printed(self, shell, capsys):
+        assert cli.main(["completion", shell]) == 0
+        out = capsys.readouterr().out
+        assert "download" in out
+        assert any(marker in out for marker in ("complete -F", "compdef", "complete -c"))
+
+    def test_unknown_shell_is_rejected(self):
+        with pytest.raises(SystemExit) as exc:
+            cli.main(["completion", "tcsh"])
+        assert exc.value.code == 2
+
+
+class TestQueueRun:
+    def test_queue_run_downloads_and_empties_the_queue(self, tmp_path, monkeypatch, capsys):
+        from youmudow import paths
+        from youmudow.services.library_store import LibraryStore
+        from youmudow.services.queue_store import video_to_dict
+
+        db = tmp_path / "q.db"
+        monkeypatch.setattr(paths, "database_file", lambda: db)
+        store = LibraryStore(db)
+        store.replace_queue([json.dumps(video_to_dict(Video(title="A", url="https://x.test/a")))])
+        store.close()
+
+        with patch("youmudow.cli.DownloadService") as service_cls:
+            service = service_cls.return_value
+            service.download_now.side_effect = lambda video, out, progress_callback=None: Video(
+                title=video.title, url=video.url, status=DownloadStatus.DONE
+            )
+            assert cli.main(["queue", "run"]) == 0
+
+        reopened = LibraryStore(db)
+        assert reopened.queue_payloads() == []
+        reopened.close()
+        assert "A" in capsys.readouterr().out
+
+
+class TestLibraryRemove:
+    def test_remove_by_url(self, tmp_path, monkeypatch, capsys):
+        store = _seeded_store(tmp_path, monkeypatch)
+        store.close()
+        assert cli.main(["library", "remove", "https://x.test/1"]) == 0
+        reopened = _reopen(tmp_path, monkeypatch)
+        assert reopened.history() == []
+        reopened.close()
+        assert "Removed 1" in capsys.readouterr().out
+
+    def test_remove_missing_entries(self, tmp_path, monkeypatch, capsys):
+        store = _seeded_store(tmp_path, monkeypatch)
+        store.close()
+        assert cli.main(["library", "remove", "--missing"]) == 0
+        reopened = _reopen(tmp_path, monkeypatch)
+        assert reopened.history() == []
+        reopened.close()
+        assert "Removed 1" in capsys.readouterr().out
+
+
+def _reopen(tmp_path, monkeypatch):
+    from youmudow import paths
+    from youmudow.services.library_store import LibraryStore
+
+    monkeypatch.setattr(paths, "database_file", lambda: tmp_path / "lib.db")
+    return LibraryStore(tmp_path / "lib.db")
+
+
+class TestHistoryClear:
+    def test_clear_empties_the_history(self, tmp_path, monkeypatch, capsys):
+        store = _seeded_store(tmp_path, monkeypatch)
+        store.close()
+        assert cli.main(["history", "--clear"]) == 0
+        reopened = _reopen(tmp_path, monkeypatch)
+        assert reopened.history() == []
+        reopened.close()
+        assert "Cleared" in capsys.readouterr().out
+
+
+class TestUpdateCommand:
+    def test_reports_a_newer_release(self, capsys):
+        from youmudow.services.app_update_service import ReleaseInfo
+
+        with patch(
+            "youmudow.services.app_update_service.check_for_update",
+            return_value=ReleaseInfo("9.9.9", "https://x.test/rel"),
+        ):
+            assert cli.main(["update"]) == 0
+        assert "9.9.9" in capsys.readouterr().out
+
+    def test_says_when_everything_is_current(self, capsys):
+        with patch("youmudow.services.app_update_service.check_for_update", return_value=None):
+            assert cli.main(["update"]) == 0
+        assert "up to date" in capsys.readouterr().out.lower()
+
+
+class TestProxyAndRetries:
+    def _options(self, config, *argv):
+        args = _build_parser().parse_args(["download", "https://x.test/v", *argv])
+        return cli._resolve_options(args, config)
+
+    def test_proxy_reaches_the_download_options(self, config):
+        options = self._options(config, "--proxy", "http://127.0.0.1:8080")
+        assert options.proxy == "http://127.0.0.1:8080"
+
+    def test_retries_set_the_service_retry_count(self, config):
+        with (
+            patch("youmudow.cli.SearchService"),
+            patch("youmudow.cli.DownloadService") as service_cls,
+        ):
+            service = service_cls.return_value
+            service.download_now.return_value = Video(
+                title="V", url="https://x.test/v", status=DownloadStatus.DONE
+            )
+            cli.main(["download", "https://x.test/v", "--retries", "4"])
+        service.set_max_retries.assert_called_once_with(4)

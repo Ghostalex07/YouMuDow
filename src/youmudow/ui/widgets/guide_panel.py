@@ -109,7 +109,10 @@ GUIDE_SECTIONS: tuple[tuple[str, str], ...] = (
             "--shutdown-when-done. youmudow-cli history --search TEXT filters the "
             "library, youmudow-cli library stats shows totals, library duplicates "
             "finds files that share size and duration (--delete removes the "
-            "extras), and doctor --output diag.txt writes a support report."
+            "extras), and doctor --output diag.txt writes a support report. "
+            "queue run downloads what is already queued, --dry-run says what a "
+            "run would do without using the network, and completion bash|zsh|fish "
+            "prints a shell completion script."
         ),
     ),
 )
