@@ -779,7 +779,15 @@ class TestHistorySearch:
 
 
 class TestDoctorOutput:
-    def test_doctor_writes_the_report_to_a_file(self, tmp_path):
+    def test_doctor_writes_the_report_to_a_file(self, tmp_path, monkeypatch):
+        from youmudow.services.doctor import CheckResult
+
+        # The exit code reflects the machine's tooling (ffmpeg, tkinter, ...).
+        # Pin the checks so the test does not depend on what the runner has.
+        monkeypatch.setattr(
+            "youmudow.services.doctor.run_checks",
+            lambda output=None: [CheckResult("YouMuDow", True, "1.30.0")],
+        )
         target = tmp_path / "diag.txt"
         assert cli.main(["doctor", "--output", str(target)]) == 0
         assert target.exists()
