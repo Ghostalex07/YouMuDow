@@ -205,19 +205,21 @@ def test_sorting_by_duration_reorders_the_cards(root, state, loader):
     assert [v.title for v in cards._videos] == ["Long", "Short", "Unknown"]
 
 
-def test_large_result_sets_render_in_batches(root, state, loader):
+def test_large_result_sets_build_cards_lazily(root, state, loader):
     cards = ResultsCards(root, state, loader)
     videos = [Video(title=f"V{i}", url=f"https://e.com/{i}", duration=60 + i) for i in range(30)]
 
     cards.update_results(videos)
 
-    # The first screenful is ready immediately; the rest is scheduled so the
-    # window can repaint instead of freezing for seconds.
-    assert cards.card_count() == 12
-    deadline = time.monotonic() + 5
-    while cards.card_count() < 30 and time.monotonic() < deadline:
-        cards.update()
-        time.sleep(0.005)
+    # Only what fits (or one batch, whichever is more) is built up front: the
+    # remaining cards wait until the user scrolls near the end.
+    assert cards.card_count() < 30
+    assert cards.card_count() >= 12
+
+    for _ in range(20):
+        if cards.card_count() >= 30:
+            break
+        cards._load_more_on_scroll()
     assert cards.card_count() == 30
     cards.destroy()
 
@@ -226,10 +228,10 @@ def test_selection_survives_a_batched_render(root, state, loader):
     cards = ResultsCards(root, state, loader)
     videos = [Video(title=f"V{i}", url=f"https://e.com/{i}", duration=60 + i) for i in range(30)]
     cards.update_results(videos)
-    deadline = time.monotonic() + 5
-    while cards.card_count() < 30 and time.monotonic() < deadline:
-        cards.update()
-        time.sleep(0.005)
+    for _ in range(20):
+        if cards.card_count() >= 30:
+            break
+        cards._load_more_on_scroll()
 
     cards.select(20, notify=False)
 

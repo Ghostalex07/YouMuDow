@@ -50,3 +50,14 @@ def test_first_result_batch_stays_under_400_ms(stack):
     first_batch_ms = (time.perf_counter() - start) * 1000
 
     assert first_batch_ms < 400, f"first batch took {first_batch_ms:.0f} ms"
+
+
+def test_a_500_result_search_only_builds_what_fits_on_screen(stack):
+    cards = stack.window._results_cards
+    start = time.perf_counter()
+    cards.update_results(_videos(500))
+    elapsed_ms = (time.perf_counter() - start) * 1000
+
+    # Building all 500 widgets took ~700 ms; the visible window is a fraction.
+    assert cards.card_count() < 60
+    assert elapsed_ms < 400, f"first screen took {elapsed_ms:.0f} ms"
