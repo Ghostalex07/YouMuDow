@@ -276,3 +276,14 @@ def test_search_history_matches_title_channel_and_path(tmp_path):
     assert [e.title for e in store.search_history("lofi")] == ["Lofi Rain"]
     assert [e.title for e in store.search_history("CHILLHOP")] == ["Lofi Rain"]
     assert [e.title for e in store.search_history("other.mp3")] == ["Other"]
+
+
+def test_add_history_dedups_beyond_the_recent_window(tmp_path):
+    store = LibraryStore(tmp_path / "lib.db")
+    for i in range(60):
+        store.add_history(_entry(url=f"https://x.test/{i}", title=str(i)))
+    # Re-add the oldest URL: it must not create a second row.
+    store.add_history(_entry(url="https://x.test/0", title="0"))
+    rows = [e.url for e in store.history(limit=1000)]
+    assert rows.count("https://x.test/0") == 1
+    store.close()

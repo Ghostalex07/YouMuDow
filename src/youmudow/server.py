@@ -223,6 +223,7 @@ class _Handler(BaseHTTPRequestHandler):
             options.quality = str(quality)
 
         video = Video(title=url, url=url, options=options)
+        video.queue_id = self.server.next_queue_id()
         self.server.service.add_to_queue(video)
         self._respond(
             HTTPStatus.ACCEPTED,
@@ -253,7 +254,9 @@ class _Handler(BaseHTTPRequestHandler):
                 skipped += 1
                 continue
             known.add(url)
-            service.add_to_queue(Video(title=url, url=url, options=DownloadOptions()))
+            video = Video(title=url, url=url, options=DownloadOptions())
+            video.queue_id = self.server.next_queue_id()
+            service.add_to_queue(video)
             queued += 1
         self._respond(
             HTTPStatus.ACCEPTED,
@@ -361,6 +364,15 @@ class DownloadHTTPServer(ThreadingHTTPServer):
         self.stopping = threading.Event()
         self._subscribers: set[queue.Queue] = set()
         self._subscribers_lock = threading.Lock()
+        self._next_queue_id = 1
+        self._id_lock = threading.Lock()
+
+    def next_queue_id(self) -> int:
+        """Return a fresh, unique queue id for the lifetime of this server."""
+        with self._id_lock:
+            queue_id = self._next_queue_id
+            self._next_queue_id += 1
+            return queue_id
 
     def subscribe(self) -> queue.Queue:
         subscriber: queue.Queue = queue.Queue(maxsize=200)
@@ -420,10 +432,14 @@ def serve(
         return 2
 
     config = config or AppConfig()
+    from youmudow.bootstrap import open_library_store
+
+    store = open_library_store(quiet=True)
     service = DownloadService(
         default_output_path=output or config.output_path,
         max_concurrent=1,
         max_retries=int(config.get("max_retries", 2)),
+        library_store=store,
     )
     service.set_log_callback(lambda line: print(line, flush=True))
     restored = service.restore_queue()
@@ -431,9 +447,6 @@ def serve(
         logger.info("Restored %s download(s) from the saved queue", restored)
     service.start()
 
-    from youmudow.bootstrap import open_library_store
-
-    store = open_library_store(quiet=True)
     httpd = make_server(host, port, service, token, store=store, config=config)
     logger.info("Listening on http://%s:%s", host, httpd.server_address[1])
     try:

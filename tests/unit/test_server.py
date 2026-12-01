@@ -308,3 +308,17 @@ def test_stats_route_reports_the_format_breakdown(server):
     _status, payload = call(base, "GET", "/api/library/stats")
 
     assert payload["by_format"][0][0] == "mp3"
+
+
+def test_enqueue_assigns_unique_ids_and_delete_targets_the_right_one(server):
+    base, service, *_rest = server
+    _s1, payload1 = call(base, "POST", "/api/downloads", {"url": "https://x.test/a"})
+    _s2, payload2 = call(base, "POST", "/api/downloads", {"url": "https://x.test/b"})
+
+    assert payload1["id"] != payload2["id"]
+    assert str(payload1["id"]) != "0"
+
+    # Deleting the second id must leave the first queued.
+    status, _payload = call(base, "DELETE", f"/api/queue/{payload2['id']}")
+    assert status == 200
+    assert [v.url for v in service.queued_videos()] == ["https://x.test/a"]

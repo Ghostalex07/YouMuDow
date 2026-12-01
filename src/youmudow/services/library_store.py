@@ -33,8 +33,6 @@ class LibraryStats(TypedDict):
 
 
 MAX_HISTORY = 2000
-_RECENT_DUPLICATE_WINDOW = 50
-
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS downloads (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -150,11 +148,13 @@ class LibraryStore:
 
     def add_history(self, entry: HistoryEntry) -> None:
         with self._lock:
-            recent = self._conn.execute(
-                "SELECT url FROM downloads ORDER BY id DESC LIMIT ?",
-                (_RECENT_DUPLICATE_WINDOW,),
-            ).fetchall()
-            if entry.url in {row["url"] for row in recent}:
+            # A URL maps to a single library row; the `downloads_url` index makes
+            # the whole-table probe cheap, so the bounded "recent" window was
+            # needlessly letting old URLs be inserted twice.
+            exists = self._conn.execute(
+                "SELECT 1 FROM downloads WHERE url = ? LIMIT 1", (entry.url,)
+            ).fetchone()
+            if exists is not None:
                 return
             self._conn.execute(
                 f"INSERT INTO downloads ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",

@@ -78,3 +78,13 @@ def test_failures_are_summarized_and_can_be_retried(stack):
     queue_panel._retry_failed_btn.invoke()
     # The service is still running, so the re-queued entry is dispatched again.
     pump(stack.window, lambda: len(stack.download_adapter.attempts) >= 2, timeout=5.0)
+
+
+def test_completed_download_records_the_file_size(stack):
+    stack.controller.enqueue(Video(title="Song", url="https://example.com/song"))
+    stack.controller.start_downloads()
+    pump(stack.window, lambda: len(stack.download_adapter.downloaded) == 1)
+    pump(stack.window, lambda: stack.downloads.active_count == 0, timeout=3.0)
+    entries = stack.library_store.history()
+    assert entries
+    assert entries[0].file_size_bytes == len(b"fake")

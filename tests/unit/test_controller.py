@@ -713,3 +713,13 @@ def test_a_failed_download_notifies_with_a_retry_action(monkeypatch):
     controller.requeue_failed = requeue
     on_click()
     requeue.assert_called_once_with()
+
+
+def test_reset_preserves_the_library_store(tmp_path):
+    from youmudow.services.library_store import LibraryStore
+
+    store = LibraryStore(tmp_path / "lib.db")
+    controller = AppController(search_service=Mock(), config=Mock(), library_store=store)
+    controller.reset()
+    assert controller._download_service._library_store is store
+    store.close()

@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.31.2] - 2026-12-01
+
+### Fixed
+
+- The headless server assigns unique queue ids and persists/restores the queue
+  in the same SQLite library as the window
+- A download that finishes as the app closes is recorded instead of lost, and
+  a failed download is no longer re-queued forever
+- Retries no longer multiply: the adapter's own loop is disabled when the
+  service controls retries
+- `cancel_video` reports failure for unknown videos, a failed dispatch keeps
+  the queue order, and concurrency changes apply live
+- Downloads record their real file size (library size and duplicate detection
+  now see them); history dedup covers the whole table; the app closes its
+  SQLite store on shutdown
+
 ## [1.31.1] - 2026-12-01
 
 ### Changed

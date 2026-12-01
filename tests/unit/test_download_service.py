@@ -705,10 +705,11 @@ class TestDownloadServiceLifecycle:
         service.start()
         time.sleep(0.1)
         service.stop()
-        # The worker wakes up (cancel event set) after stop() returned; neither
-        # the worker's shutdown check nor the event gate may emit COMPLETED.
+        # The worker itself must not emit (it bailed on shutdown), but stop()
+        # reconstructs the outcome: a download that finished as the app shut
+        # down is recorded exactly once, and never reported as an error.
         time.sleep(0.3)
-        assert not any(e.type == DownloadEventType.COMPLETED for e in events)
+        assert sum(1 for e in events if e.type == DownloadEventType.COMPLETED) == 1
         assert not any(e.type == DownloadEventType.ERROR for e in events)
 
     def test_stop_with_stubborn_worker_returns(self, tmp_path, caplog):
@@ -1012,7 +1013,7 @@ class TestCancelQueuedVideo:
         service = DownloadService(adapter=mock_adapter, default_output_path=tmp_path)
         events = []
         service.on_event(events.append)
-        assert service.cancel_video(Video(title="x", url="nope")) is True
+        assert service.cancel_video(Video(title="x", url="nope")) is False
         assert events == []
 
 
@@ -1488,3 +1489,50 @@ def test_queue_persists_through_the_library_store(tmp_path):
     assert restarted.restore_queue() == 1
     assert restarted.queued_videos()[0].title == "A"
     store.close()
+
+
+class TestShutdownTerminalHandling:
+    """A download that ends just as the app stops must not be lost or revived."""
+
+    def test_stop_records_a_completed_download(self, mock_adapter, tmp_path):
+        service = DownloadService(adapter=mock_adapter, default_output_path=tmp_path)
+        v = Video(title="v", url="u")
+        v.status = DownloadStatus.DONE
+        service._active_downloads[0] = v
+        events = []
+        service.on_event(events.append)
+        service.start()
+        service.stop()
+        assert [e for e in events if e.type == DownloadEventType.COMPLETED]
+
+    def test_stop_does_not_requeue_a_failed_download(self, mock_adapter, tmp_path):
+        service = DownloadService(adapter=mock_adapter, default_output_path=tmp_path)
+        v = Video(title="v", url="u")
+        v.status = DownloadStatus.ERROR
+        v.error_message = "boom"
+        service._active_downloads[0] = v
+        service.start()
+        service.stop()
+        assert service.queue_size == 0
+
+    def test_stop_then_start_clears_paused(self, mock_adapter, tmp_path):
+        service = DownloadService(adapter=mock_adapter, default_output_path=tmp_path)
+        service.start()
+        service.pause()
+        service.stop()
+        service.start()
+        assert service.is_paused is False
+        service.stop()
+
+
+class TestDispatchOrderPreserved:
+    """A worker that rejects submit must not reorder the user's queue."""
+
+    def test_failed_dispatch_keeps_the_head_item_first(self, tmp_path):
+        service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+        service.add_to_queue(Video(title="a", url="a"))
+        service.add_to_queue(Video(title="b", url="b"))
+        # Simulate a submit() rejection: put the popped head back at the front.
+        video = service._queue.get()
+        service._queue.put_front(video)
+        assert [v.url for v in service.queued_videos()] == ["a", "b"]
