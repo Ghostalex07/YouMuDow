@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from youmudow import __version__
 from youmudow.app.events import EventBus, EventType, get_event_bus
-from youmudow.app.state import AppMode, AppState, AppStateData
+from youmudow.app.state import AppStateData
 from youmudow.domain.enums import DownloadStatus
 from youmudow.domain.models import Video
 from youmudow.domain.power import poweroff_command
@@ -68,6 +68,7 @@ from youmudow.ui.window_lifecycle import WindowLifecycle
 from youmudow.ui.window_menu import WindowMenu
 from youmudow.ui.window_search import WindowSearch
 from youmudow.ui.window_settings import apply_settings
+from youmudow.ui.window_state import WindowState
 
 if TYPE_CHECKING:
     from youmudow.app.controller import AppController
@@ -95,6 +96,7 @@ class MainWindow(MainWindowProtocol):
         self._shutdown_after_id: str | None = None
         self._lifecycle = WindowLifecycle(self)
         self._search = WindowSearch(self)
+        self._state = WindowState(self)
         self._menu = WindowMenu(self)
         self._controller_impl: AppControllerProtocol = controller
         self._tk_root = create_root()
@@ -465,106 +467,16 @@ class MainWindow(MainWindowProtocol):
         self._update_button_states()
 
     def _setup_state_observer(self) -> None:
-        self._pending_snapshot: AppStateData | None = None
-        self._refresh_scheduled = False
-
-        def on_state_change(snapshot: AppStateData) -> None:
-            # Coalesce bursts: the service emits several events per download and
-            # applying every snapshot costs a full queue repaint each time.
-            self._pending_snapshot = snapshot
-            if self._refresh_scheduled:
-                return
-            self._refresh_scheduled = True
-            try:
-                self._tk_root.after(16, self._flush_state_refresh)
-            except (tk.TclError, RuntimeError):
-                self._refresh_scheduled = False
-
-        self._controller.state.on_change(on_state_change)
+        self._state.attach()
 
     def _flush_state_refresh(self) -> None:
-        snapshot, self._pending_snapshot = self._pending_snapshot, None
-        self._refresh_scheduled = False
-        if snapshot is not None:
-            self._update_from_snapshot(snapshot)
+        self._state.flush()
 
     def _update_from_snapshot(self, snapshot: AppStateData) -> None:
         try:
-            self._apply_snapshot(snapshot)
+            self._state.apply(snapshot)
         except Exception:
             logger.exception("Failed to apply state snapshot")
-
-    def _apply_snapshot(self, snapshot: AppStateData) -> None:
-        self._is_downloading = snapshot.state is AppState.DOWNLOADING
-        status_bar = self._status_bar
-        detail_panel = self._detail_panel_widget
-
-        if snapshot.state is AppState.SEARCHING:
-            self._is_searching = True
-            self._set_status(t("Searching..."))
-        elif snapshot.state is AppState.DOWNLOADING:
-            self._is_searching = False
-            if snapshot.active_downloads:
-                active = snapshot.active_downloads[0]
-                if status_bar is not None:
-                    status_bar.progress_var.set(active.progress)
-                speed_info = (
-                    f" · {active.speed}"
-                    if active.speed and active.speed != "Calculating..."
-                    else ""
-                )
-                eta_info = f" · ETA {active.eta}" if active.eta and active.eta != "00:00" else ""
-                self._set_status(
-                    t(
-                        "Downloading: {percent}",
-                        percent=f"{active.progress:.1f}%{speed_info}{eta_info}",
-                    )
-                )
-                if status_bar is not None:
-                    status_bar.set_progress_color(_c("primary"))
-            else:
-                if status_bar is not None:
-                    status_bar.progress_var.set(0)
-                    status_bar.set_progress_color(_c("primary"))
-                self._set_status(t("Downloading..."))
-        elif snapshot.state is AppState.ERROR:
-            search_failed = self._is_searching
-            self._is_searching = False
-            self._is_downloading = False
-            if search_failed:
-                results_cards = self._results_cards
-                if results_cards is not None:
-                    results_cards.clear_results()
-            self._set_status(
-                t("Error: {message}", message=snapshot.error_message)
-                if snapshot.error_message
-                else t("Error occurred")
-            )
-            if status_bar is not None:
-                status_bar.progress_var.set(0)
-                status_bar.set_progress_color(_c("error"))
-        else:
-            self._is_searching = False
-            self._is_downloading = False
-            self._set_status(t("Ready") if snapshot.state is AppState.IDLE else snapshot.state.name)
-            if not snapshot.active_downloads and status_bar is not None:
-                status_bar.progress_var.set(0)
-                status_bar.set_progress_color(_c("border"))
-
-        self._update_button_states()
-        if detail_panel is not None:
-            # Always feed the panel: it decides by itself whether it has enough
-            # work to appear, which keeps the first-run window free of an empty
-            # table.
-            detail_panel.update_queue(snapshot)
-        if status_bar is not None:
-            self._tk_root.after(50, status_bar.update_progress_bar)
-
-        mode_is_debug = snapshot.mode is AppMode.DEBUG
-        if mode_is_debug != self._debug_mode:
-            self._debug_mode = mode_is_debug
-            self._debug_var.set(mode_is_debug)
-            self._update_debug_visibility()
 
     def _set_status(self, message: str) -> None:
         status_bar = self._status_bar
