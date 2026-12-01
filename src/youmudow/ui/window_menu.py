@@ -55,6 +55,8 @@ class WindowMenu:
             export_diagnostics=window._on_export_diagnostics,
             download_update=window._on_download_update,
             set_language=window._on_set_language,
+            toggle_font_scale=window._on_toggle_font_scale,
+            toggle_contrast=window._on_toggle_contrast,
             about=window._on_about,
         )
         window._menubar = create_menubar(

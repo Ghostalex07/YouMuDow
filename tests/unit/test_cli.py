@@ -620,9 +620,7 @@ class TestLibraryCommands:
         db = tmp_path / "queue.db"
         monkeypatch.setattr(paths, "database_file", lambda: db)
 
-        code = cli.main(
-            ["queue", "add", "https://x.test/a", "https://x.test/b", "not-a-url"]
-        )
+        code = cli.main(["queue", "add", "https://x.test/a", "https://x.test/b", "not-a-url"])
         assert code == 0
         assert "rejected 1" in capsys.readouterr().out.lower()
         store = LibraryStore(db)

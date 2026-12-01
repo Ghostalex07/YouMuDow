@@ -51,7 +51,7 @@ from youmudow.ui.startup_checks import (
     show_about,
     show_ytdlp_version,
 )
-from youmudow.ui.styles.constants import FONT, SPACING, _c
+from youmudow.ui.styles.constants import FONT, SPACING, _c, apply_font_scale
 from youmudow.ui.styles.styles import apply_theme
 from youmudow.ui.styles.theme import ThemeName, get_theme_manager
 from youmudow.ui.styles.theme_apply import apply_theme_colors
@@ -101,10 +101,13 @@ class MainWindow(MainWindowProtocol):
         self._tk_root.title(f"YouMuDow v{__version__}")
         self._tk_root.withdraw()
         self._tk_root.minsize(800, 600)
+        apply_font_scale(self._config.get_str("font_scale", "normal") if self._config else "normal")
         saved_theme = self._config.get("theme", "dark") if self._config else "dark"
         theme: ThemeName = "light" if saved_theme == "light" else "dark"
         self._theme_manager = get_theme_manager()
         self._theme_manager.set_theme(theme)
+        if self._config and self._config.get("high_contrast", False):
+            self._theme_manager.set_high_contrast(True)
         apply_theme(self._tk_root, self._theme_manager.colors)
         self._tk_root.configure(bg=_c("bg"))
 
@@ -1024,6 +1027,24 @@ class MainWindow(MainWindowProtocol):
             self._log_terminal.set_dark_mode(new_theme == "dark")
         if self._config:
             self._config.set("theme", new_theme)
+
+    def _on_toggle_font_scale(self) -> None:
+        order = ["normal", "large", "huge"]
+        current = self._config.get_str("font_scale", "normal") if self._config else "normal"
+        nxt = order[(order.index(current) + 1) % len(order)] if current in order else "normal"
+        if self._config:
+            self._config.set("font_scale", nxt)
+            self._config.save()
+        self._set_status(t("Text size: {size} (restart to apply)", size=nxt))
+
+    def _on_toggle_contrast(self) -> None:
+        enabled = not self._theme_manager.high_contrast
+        self._theme_manager.set_high_contrast(enabled)
+        self._apply_theme_colors()
+        if self._config:
+            self._config.set("high_contrast", enabled)
+            self._config.save()
+        self._set_status(t("High contrast on") if enabled else t("High contrast off"))
 
     def _apply_theme_colors(self) -> None:
         colors = self._theme_manager.colors

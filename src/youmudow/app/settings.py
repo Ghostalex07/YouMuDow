@@ -35,6 +35,8 @@ class Settings(TypedDict):
     max_retries: int
     language: str
     check_for_updates: bool
+    font_scale: str
+    high_contrast: bool
     playlist_limit: int
     search_history: list[str]
 
@@ -66,6 +68,8 @@ DEFAULT_SETTINGS: Settings = {
     "max_retries": 2,
     "language": "auto",
     "check_for_updates": True,
+    "font_scale": "normal",
+    "high_contrast": False,
     "playlist_limit": 50,
     "search_history": [],
 }
