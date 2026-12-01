@@ -27,7 +27,7 @@ SPACING = {
     "2xl": 32,
 }
 
-FONT: dict[str, FontSpec] = {
+_BASE_FONT: dict[str, FontSpec] = {
     "display": (_SANS, 18, "bold"),
     "h1": (_SANS, 15, "bold"),
     "h2": (_SANS, 13, "bold"),
@@ -37,6 +37,19 @@ FONT: dict[str, FontSpec] = {
     "label": (_SANS, 10, "bold"),
     "mono": (_MONO, 10),
 }
+
+FONT: dict[str, FontSpec] = dict(_BASE_FONT)
+FONT_SCALES = {"normal": 1.0, "large": 1.15, "huge": 1.3}
+
+
+def apply_font_scale(name: str) -> None:
+    """Rescale every font in place, so imported references keep working."""
+    factor = FONT_SCALES.get(name, 1.0)
+    FONT.clear()
+    for key, spec in _BASE_FONT.items():
+        size = max(8, round(spec[1] * factor))
+        FONT[key] = (spec[0], size, spec[2]) if len(spec) == 3 else (spec[0], size)
+
 
 _COLOR_MAP = {
     "bg": "BACKGROUND",

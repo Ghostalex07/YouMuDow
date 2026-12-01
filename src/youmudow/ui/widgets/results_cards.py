@@ -297,24 +297,32 @@ class ResultsCards(tk.Frame):
         self._empty_state.pack(fill="x", expand=True, pady=SPACING["xl"])
 
     def _build_cards(self) -> None:
-        # Building 500 cards takes seconds and freezes the window, so the first
-        # screenful is built now and the rest in small batches that give Tk a
-        # chance to repaint and handle input between them.
-        self._render_from(0, self._render_generation)
+        # Cards are built only as far as the viewport needs them: 500 results
+        # would otherwise mean 500 widgets created before the window repaints.
+        self._render_from(0)
 
-    def _render_from(self, start: int, generation: int) -> None:
-        if generation != self._render_generation:
-            return
+    def _render_from(self, start: int) -> None:
         end = min(start + _RENDER_BATCH, len(self._videos))
         for i in range(start, end):
             card, thumb = self._make_card(i, self._videos[i])
             self._cards.append(card)
             self._thumb_labels.append(thumb)
-        if end < len(self._videos):
-            self._render_after_id = self.after(1, self._render_from, end, generation)
-        else:
-            self._render_after_id = None
-            self._request_thumbnails()
+        self._render_after_id = None
+        self._request_thumbnails()
+        self._fill_viewport()
+
+    def _fill_viewport(self, attempts: int = 0) -> None:
+        """Keep building while the batch does not reach past the visible area."""
+        if len(self._cards) >= len(self._videos) or attempts >= 40:
+            return
+        canvas_height = self._canvas.winfo_height()
+        if canvas_height <= 1 or self._inner.winfo_height() >= canvas_height:
+            return
+        self._render_from(len(self._cards))
+
+    def _load_more_on_scroll(self) -> None:
+        if len(self._cards) < len(self._videos):
+            self._render_from(len(self._cards))
 
     def _make_card(self, index: int, video: Video) -> tuple[Card, tk.Label]:
         card = Card(self._inner, padding=SPACING["sm"])
@@ -513,6 +521,7 @@ class ResultsCards(tk.Frame):
         self._scrollbar.set(*[str(arg) for arg in args])
         if self._canvas.yview()[1] >= 0.9:
             self._request_thumbnails()
+            self._load_more_on_scroll()
 
     def _on_inner_configure(self, event: tk.Event) -> None:
         self._canvas.configure(scrollregion=self._canvas.bbox("all"))

@@ -40,6 +40,8 @@ class MenuCallbacks:
     download_update: Callable[[], None]
     set_language: Callable[[str], None]
     about: Callable[[], None]
+    toggle_font_scale: Callable[[], None] = lambda: None
+    toggle_contrast: Callable[[], None] = lambda: None
 
 
 def _language_command(callbacks: MenuCallbacks, code: str) -> Callable[[], None]:
@@ -114,6 +116,8 @@ def build_menubar(
     view_menu.add_command(
         label=t("Toggle Light/Dark Theme    Ctrl+T"), command=callbacks.toggle_theme
     )
+    view_menu.add_command(label=t("Larger Text"), command=callbacks.toggle_font_scale)
+    view_menu.add_command(label=t("High Contrast"), command=callbacks.toggle_contrast)
 
     help_menu = _submenu(menubar)
     menubar.add_cascade(label=t("Help"), menu=help_menu)

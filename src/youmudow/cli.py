@@ -168,6 +168,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="how many entries to show (default: 20)",
     )
     history.add_argument("--json", dest="as_json", action="store_true", help="print JSON")
+    history.add_argument(
+        "--csv",
+        type=Path,
+        dest="csv_path",
+        help="write the rows to this CSV file",
+    )
     history.set_defaults(func=_cmd_history)
 
     queue = subparsers.add_parser("queue", help="show or clear the saved queue")
@@ -177,7 +183,44 @@ def _build_parser() -> argparse.ArgumentParser:
         help="drop every pending entry from the saved queue",
     )
     queue.add_argument("--json", dest="as_json", action="store_true", help="print JSON")
+    queue.add_argument(
+        "queue_command",
+        nargs="?",
+        choices=["list", "add"],
+        default="list",
+        help="list the queue (default) or add URLs to it",
+    )
+    queue.add_argument("urls", nargs="*", help="URLs to add when using `queue add`")
     queue.set_defaults(func=_cmd_queue)
+
+    library = subparsers.add_parser("library", help="inspect and repair the library")
+    library_sub = library.add_subparsers(dest="library_command", required=True)
+    check = library_sub.add_parser("check", help="list downloads whose file is missing")
+    check.add_argument("--json", dest="as_json", action="store_true", help="print JSON")
+    check.set_defaults(func=_cmd_library_check)
+    scan = library_sub.add_parser("scan", help="find files in a folder that are not recorded")
+    scan.add_argument("folder", type=Path, help="folder to scan")
+    scan.add_argument(
+        "--import",
+        dest="do_import",
+        action="store_true",
+        help="record the files found (default: only report them)",
+    )
+    scan.add_argument("--json", dest="as_json", action="store_true", help="print JSON")
+    scan.set_defaults(func=_cmd_library_scan)
+
+    settings = subparsers.add_parser("settings", help="read or change configuration values")
+    settings.add_argument(
+        "--set",
+        dest="assignments",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="value to store (repeatable)",
+    )
+    settings.add_argument("--get", dest="read_key", help="print one value")
+    settings.add_argument("--json", dest="as_json", action="store_true", help="print every value")
+    settings.set_defaults(func=_cmd_settings)
 
     return parser
 
@@ -455,6 +498,26 @@ def _cmd_history(args: argparse.Namespace, config: AppConfig) -> int:
     finally:
         store.close()
 
+    if args.csv_path is not None:
+        import csv
+
+        with open(args.csv_path, "w", encoding="utf-8", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["title", "url", "format", "size_bytes", "downloaded_at", "path"])
+            for entry in entries:
+                writer.writerow(
+                    [
+                        entry.title,
+                        entry.url,
+                        entry.file_format,
+                        entry.file_size_bytes,
+                        entry.downloaded_at,
+                        entry.output_path,
+                    ]
+                )
+        print(f"Exported {len(entries)} row(s) to {args.csv_path}")
+        return 0
+
     if args.as_json:
         payload = [
             {
@@ -480,6 +543,124 @@ def _cmd_history(args: argparse.Namespace, config: AppConfig) -> int:
     return 0
 
 
+def _cmd_library_check(args: argparse.Namespace, config: AppConfig) -> int:
+    store = _open_cli_store()
+    if store is None:
+        print("The library is not available", file=sys.stderr)
+        return 1
+    try:
+        missing = store.missing_downloads()
+    finally:
+        store.close()
+
+    if args.as_json:
+        payload = [
+            {"title": entry.title, "url": entry.url, "path": entry.output_path} for entry in missing
+        ]
+        print(json.dumps({"missing": payload}))
+        return 0
+    if not missing:
+        print("Every recorded download is still on disk.")
+        return 0
+    print(f"{len(missing)} recorded download(s) are missing:")
+    for entry in missing[:20]:
+        print(f"  {entry.title}")
+    return 0
+
+
+def _cmd_library_scan(args: argparse.Namespace, config: AppConfig) -> int:
+    from youmudow.services.folder_scan import find_orphans, media_files
+
+    store = _open_cli_store()
+    if store is None:
+        print("The library is not available", file=sys.stderr)
+        return 1
+    try:
+        orphans = find_orphans(media_files(args.folder), store.history_paths())
+        imported = 0
+        if args.do_import and orphans:
+            imported = store.add_scanned_files(orphans)
+    finally:
+        store.close()
+
+    if args.as_json:
+        print(
+            json.dumps(
+                {
+                    "found": len(orphans),
+                    "imported": imported,
+                    "files": [str(item.path) for item in orphans[:50]],
+                }
+            )
+        )
+        return 0
+    print(f"Found {len(orphans)} file(s) outside the library in {args.folder}.")
+    if args.do_import:
+        print(f"Imported {imported} file(s).")
+    else:
+        for item in orphans[:10]:
+            print(f"  {item.path.name}")
+    return 0
+
+
+def _cmd_settings(args: argparse.Namespace, config: AppConfig) -> int:
+    from youmudow.app.settings import DEFAULT_SETTINGS, coerce_setting
+
+    changed = False
+    for assignment in args.assignments:
+        key, _, value = assignment.partition("=")
+        key = key.strip()
+        if key not in DEFAULT_SETTINGS:
+            print(f"unknown setting: {key}", file=sys.stderr)
+            return 1
+        config.set(key, coerce_setting(key, value.strip()))
+        changed = True
+    if changed:
+        config.save()
+
+    if args.read_key:
+        if args.read_key not in DEFAULT_SETTINGS:
+            print(f"unknown setting: {args.read_key}", file=sys.stderr)
+            return 1
+        print(config.get(args.read_key))
+        return 0
+    if args.as_json or changed:
+        print(json.dumps(config.snapshot(), indent=2, default=str))
+        return 0
+    for key in DEFAULT_SETTINGS:
+        print(f"{key} = {config.get(key)}")
+    return 0
+
+
+def _queue_add(store: LibraryStore, args: argparse.Namespace) -> int:
+    from youmudow.services.queue_store import video_to_dict
+
+    payloads = store.queue_payloads()
+    known: set[str] = set()
+    for payload in payloads:
+        try:
+            known.add(str(json.loads(payload).get("url", "")))
+        except (ValueError, TypeError):
+            continue
+
+    queued = 0
+    rejected = 0
+    for url in args.urls:
+        if not is_supported_url(url):
+            rejected += 1
+            continue
+        if url in known:
+            continue
+        payloads.append(json.dumps(video_to_dict(Video(title=url, url=url))))
+        known.add(url)
+        queued += 1
+    store.replace_queue(payloads)
+    print(
+        f"Queued {queued} URL(s), rejected {rejected}, already queued {len(args.urls) - queued - rejected}."
+    )
+    return 0
+
+
 def _cmd_queue(args: argparse.Namespace, config: AppConfig) -> int:
     from youmudow.services.queue_store import video_from_dict
 
@@ -488,6 +669,8 @@ def _cmd_queue(args: argparse.Namespace, config: AppConfig) -> int:
         print("The download queue is not available", file=sys.stderr)
         return 1
     try:
+        if args.queue_command == "add":
+            return _queue_add(store, args)
         if args.clear:
             store.replace_queue([])
             if not args.as_json:

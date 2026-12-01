@@ -27,7 +27,6 @@ from youmudow.domain.storage import free_bytes, has_room_for
 from youmudow.domain.validators import is_playlist_url, is_supported_url
 from youmudow.i18n import t
 from youmudow.paths import cache_dir
-from youmudow.services.app_update_service import check_for_update
 from youmudow.services.folder_scan import ScannedFile
 from youmudow.services.thumbnail_cache import ThumbnailCache
 from youmudow.services.thumbnail_loader import ThumbnailLoader
@@ -35,7 +34,6 @@ from youmudow.services.thumbnail_service import ThumbnailService
 from youmudow.ui.actions import choose_output_folder, export_logs, open_output_folder
 from youmudow.ui.background import run_in_background
 from youmudow.ui.dnd import create_root, register_drop_target
-from youmudow.ui.menubar import MenuCallbacks, create_menubar
 from youmudow.ui.protocols import (
     AppControllerProtocol,
     DetailPanelLike,
@@ -53,7 +51,7 @@ from youmudow.ui.startup_checks import (
     show_about,
     show_ytdlp_version,
 )
-from youmudow.ui.styles.constants import FONT, SPACING, _c
+from youmudow.ui.styles.constants import FONT, SPACING, _c, apply_font_scale
 from youmudow.ui.styles.styles import apply_theme
 from youmudow.ui.styles.theme import ThemeName, get_theme_manager
 from youmudow.ui.styles.theme_apply import apply_theme_colors
@@ -69,6 +67,7 @@ from youmudow.ui.widgets.search_bar import SearchBar
 from youmudow.ui.widgets.status_bar import StatusBar
 from youmudow.ui.window_actions import WindowActions
 from youmudow.ui.window_lifecycle import WindowLifecycle
+from youmudow.ui.window_menu import WindowMenu
 from youmudow.ui.window_settings import apply_settings
 
 if TYPE_CHECKING:
@@ -78,6 +77,12 @@ logger = logging.getLogger(__name__)
 
 
 class MainWindow(MainWindowProtocol):
+    # Created by WindowMenu.create() during UI setup, before anything reads them.
+    _debug_var: tk.BooleanVar
+    _tray_var: tk.BooleanVar
+    _language_var: tk.StringVar
+    _update_url: str | None
+
     def __init__(
         self,
         controller: "AppController",
@@ -90,15 +95,19 @@ class MainWindow(MainWindowProtocol):
         self._actions = WindowActions(self)
         self._shutdown_after_id: str | None = None
         self._lifecycle = WindowLifecycle(self)
+        self._menu = WindowMenu(self)
         self._controller_impl: AppControllerProtocol = controller
         self._tk_root = create_root()
         self._tk_root.title(f"YouMuDow v{__version__}")
         self._tk_root.withdraw()
         self._tk_root.minsize(800, 600)
+        apply_font_scale(self._config.get_str("font_scale", "normal") if self._config else "normal")
         saved_theme = self._config.get("theme", "dark") if self._config else "dark"
         theme: ThemeName = "light" if saved_theme == "light" else "dark"
         self._theme_manager = get_theme_manager()
         self._theme_manager.set_theme(theme)
+        if self._config and self._config.get("high_contrast", False):
+            self._theme_manager.set_high_contrast(True)
         apply_theme(self._tk_root, self._theme_manager.colors)
         self._tk_root.configure(bg=_c("bg"))
 
@@ -290,81 +299,22 @@ class MainWindow(MainWindowProtocol):
         self._log_terminal.pack(fill="both", expand=True)
 
     def _create_menu(self) -> None:
-        self._debug_var = tk.BooleanVar(value=self._debug_mode)
-        tray_enabled = bool(self._config.get("minimize_to_tray", False)) if self._config else False
-        self._tray_var = tk.BooleanVar(value=tray_enabled)
-        language = self._config.get_str("language", "auto") if self._config else "auto"
-        self._language_var = tk.StringVar(value=language)
-        self._update_url: str | None = None
-        callbacks = MenuCallbacks(
-            set_output=self._on_set_output,
-            open_output_folder=self._on_open_folder,
-            export_logs=self._on_export_logs,
-            import_urls=self._on_import_urls,
-            clear_thumbnail_cache=self._on_clear_thumbnail_cache,
-            close=self._on_close,
-            quit=self._on_quit,
-            start_queue=self._on_start_queue,
-            clear_queue=self._on_clear_queue,
-            toggle_shutdown=self._on_toggle_shutdown,
-            toggle_debug=self._on_toggle_debug,
-            open_guide=self._open_guide_tab,
-            toggle_theme=self._on_toggle_theme,
-            toggle_tray=self._on_toggle_tray,
-            update_ytdlp=self._on_update_ytdlp,
-            repair_youtube=self._on_repair_youtube,
-            show_ytdlp_version=self._on_show_ytdlp_version,
-            export_diagnostics=self._on_export_diagnostics,
-            download_update=self._on_download_update,
-            set_language=self._on_set_language,
-            about=self._on_about,
-        )
-        self._menubar = create_menubar(
-            self._tk_root, callbacks, self._debug_var, self._tray_var, self._language_var
-        )
+        self._menu.create()
 
     def _on_set_language(self, code: str) -> None:
-        if self._config is None:
-            return
-        self._config.set("language", code)
-        self._config.save()
-        self._set_status(t("Restart to apply"))
+        self._menu.set_language(code)
 
     def _on_download_update(self) -> None:
-        if self._update_url:
-            webbrowser.open(self._update_url)
+        self._menu.download_update()
 
     def _on_update_available(self, info: object) -> None:
-        version = getattr(info, "version", "")
-        self._update_url = getattr(info, "url", None)
-        self._set_status(t("Update {version} available", version=version))
+        self._menu.update_available(info)
 
     def _check_updates_on_start(self) -> None:
-        if self._config is None or not self._config.get("check_for_updates", True):
-            return
-
-        def worker() -> Any:
-            return check_for_update(__version__)
-
-        def done(info: Any) -> None:
-            if info is not None:
-                self._on_update_available(info)
-
-        run_in_background(self, worker, done, name="update-check")
+        self._menu.check_updates_on_start()
 
     def _update_debug_visibility(self) -> None:
-        paned_window = self._paned_window
-        log_frame = self._log_frame
-        log_terminal = self._log_terminal
-        if paned_window is None or log_frame is None or log_terminal is None:
-            return
-        if self._debug_mode and not self._debug_panel_visible:
-            paned_window.add(log_frame, weight=1)
-            self._debug_panel_visible = True
-            log_terminal.append("YouMuDow initialized", level="info")
-        elif not self._debug_mode and self._debug_panel_visible:
-            paned_window.forget(log_frame)
-            self._debug_panel_visible = False
+        self._menu.update_debug_visibility()
 
     # ------------------------------------------------------------------
     # Wiring
@@ -1077,6 +1027,24 @@ class MainWindow(MainWindowProtocol):
             self._log_terminal.set_dark_mode(new_theme == "dark")
         if self._config:
             self._config.set("theme", new_theme)
+
+    def _on_toggle_font_scale(self) -> None:
+        order = ["normal", "large", "huge"]
+        current = self._config.get_str("font_scale", "normal") if self._config else "normal"
+        nxt = order[(order.index(current) + 1) % len(order)] if current in order else "normal"
+        if self._config:
+            self._config.set("font_scale", nxt)
+            self._config.save()
+        self._set_status(t("Text size: {size} (restart to apply)", size=nxt))
+
+    def _on_toggle_contrast(self) -> None:
+        enabled = not self._theme_manager.high_contrast
+        self._theme_manager.set_high_contrast(enabled)
+        self._apply_theme_colors()
+        if self._config:
+            self._config.set("high_contrast", enabled)
+            self._config.save()
+        self._set_status(t("High contrast on") if enabled else t("High contrast off"))
 
     def _apply_theme_colors(self) -> None:
         colors = self._theme_manager.colors

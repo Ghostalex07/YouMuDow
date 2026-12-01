@@ -2,6 +2,32 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.29.0] - 2026-12-01
+
+### Added
+
+- CLI: `history --csv PATH` exports the library as CSV
+- CLI: `library check` lists recorded downloads whose file is gone, and
+  `library scan FOLDER [--import]` finds media files that are not in the library
+- CLI: `queue add URL...` queues URLs from a script, skipping duplicates and
+  rejecting unsupported links
+- CLI: `settings --set KEY=VALUE`, `--get KEY` and `--json` read and change the
+  same configuration the window uses
+- View > Larger Text cycles normal/large/huge text on restart
+- View > High Contrast switches to a maximum-contrast palette immediately
+
+### Changed
+
+- Search results build cards on demand: a 500-entry search now paints the first
+  screen in ~100 ms instead of creating all 500 widgets (~700 ms), and the rest
+  appears as you scroll
+- The menubar, language switch and update check moved out of `window.py`
+
+### Fixed
+
+- Frozen builds now bundle `pystray` and `tkinterdnd2`, so the tray icon and
+  drag-and-drop work in the released binaries
+
 ## [1.28.0] - 2026-11-25
 
 ### Added

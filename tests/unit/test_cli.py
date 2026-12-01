@@ -577,3 +577,72 @@ def test_cli_downloads_are_recorded_in_the_history(tmp_path, monkeypatch):
     assert [entry.url for entry in entries] == ["https://x.test/a"]
     assert entries[0].file_size_bytes == 5
     assert entries[0].output_path.endswith("song.mp3")
+
+
+class TestLibraryCommands:
+    def test_history_csv_exports_the_rows(self, tmp_path, monkeypatch):
+        _seeded_store(tmp_path, monkeypatch)
+        target = tmp_path / "history.csv"
+        assert cli.main(["history", "--csv", str(target)]) == 0
+        text = target.read_text(encoding="utf-8")
+        assert text.splitlines()[0].startswith("title,")
+        assert "Song One" in text
+
+    def test_library_check_reports_missing_files(self, tmp_path, monkeypatch, capsys):
+        _seeded_store(tmp_path, monkeypatch)
+        assert cli.main(["library", "check"]) == 0
+        out = capsys.readouterr().out
+        assert "Song One" in out
+        assert "1" in out
+
+    def test_library_scan_imports_new_files(self, tmp_path, monkeypatch, capsys):
+        from youmudow import paths
+        from youmudow.services.library_store import LibraryStore
+
+        db = tmp_path / "scan.db"
+        monkeypatch.setattr(paths, "database_file", lambda: db)
+        folder = tmp_path / "music"
+        folder.mkdir()
+        (folder / "Track.mp3").write_bytes(b"audio")
+
+        assert cli.main(["library", "scan", str(folder), "--import"]) == 0
+        assert "Imported 1" in capsys.readouterr().out
+        store = LibraryStore(db)
+        try:
+            assert store.count_history() == 1
+        finally:
+            store.close()
+
+    def test_queue_add_accepts_urls_and_rejects_junk(self, tmp_path, monkeypatch, capsys):
+        from youmudow import paths
+        from youmudow.services.library_store import LibraryStore
+
+        db = tmp_path / "queue.db"
+        monkeypatch.setattr(paths, "database_file", lambda: db)
+
+        code = cli.main(["queue", "add", "https://x.test/a", "https://x.test/b", "not-a-url"])
+        assert code == 0
+        assert "rejected 1" in capsys.readouterr().out.lower()
+        store = LibraryStore(db)
+        try:
+            assert len(store.queue_payloads()) == 2
+        finally:
+            store.close()
+
+
+class TestSettingsCommand:
+    def test_settings_set_then_get(self, tmp_path, monkeypatch, capsys):
+        from youmudow.app import config as config_module
+
+        monkeypatch.setattr(config_module, "CONFIG_FILE", tmp_path / "config.json")
+        assert cli.main(["settings", "--set", "max_retries=4"]) == 0
+        capsys.readouterr()
+        assert cli.main(["settings", "--get", "max_retries"]) == 0
+        assert "4" in capsys.readouterr().out
+
+    def test_settings_rejects_an_unknown_key(self, tmp_path, monkeypatch, capsys):
+        from youmudow.app import config as config_module
+
+        monkeypatch.setattr(config_module, "CONFIG_FILE", tmp_path / "config.json")
+        assert cli.main(["settings", "--set", "nope=1"]) == 1
+        assert "unknown setting" in capsys.readouterr().err.lower()

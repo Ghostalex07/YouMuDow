@@ -7,7 +7,6 @@ Handles user actions and state management.
 import logging
 import threading
 from collections.abc import Sequence
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -338,27 +337,7 @@ class AppController:
         """Record files found on disk so the library reflects the folder."""
         if self._library_store is None:
             return 0
-        imported = 0
-        for item in files:
-            try:
-                stat = item.path.stat()
-            except OSError:
-                continue
-            self._library_store.add_history(
-                HistoryEntry(
-                    title=item.path.stem,
-                    url=f"file://{item.path.resolve()}",
-                    uploader="",
-                    file_format=item.path.suffix.lstrip(".").lower(),
-                    output_path=str(item.path),
-                    downloaded_at=datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(
-                        timespec="seconds"
-                    ),
-                    file_size_bytes=item.size,
-                )
-            )
-            imported += 1
-        return imported
+        return int(self._library_store.add_scanned_files(files))
 
     def library_stats(self) -> LibraryStats:
         if self._library_store is None:

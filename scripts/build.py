@@ -18,6 +18,13 @@ HOOKS = ROOT / "scripts" / "hooks"
 LAZY_HIDDEN_IMPORTS = [
     "youmudow.ui.icon",
     "youmudow.services.notification_service",
+    # Imported inside functions so the app starts without them installed;
+    # PyInstaller cannot follow those imports on its own.
+    "pystray",
+    "pystray._xorg",
+    "pystray._win32",
+    "pystray._darwin",
+    "tkinterdnd2",
 ]
 
 # PIL.ImageTk needs the Tk bridge: ``_imagingtk`` (binary) and
