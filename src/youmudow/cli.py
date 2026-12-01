@@ -6,6 +6,7 @@ adds no duplicate download or search logic.
 
 import argparse
 import json
+import subprocess
 import sys
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -117,6 +118,35 @@ def _build_parser() -> argparse.ArgumentParser:
         help="slow down (1M limit and 2s between requests) to avoid YouTube throttling",
     )
     download.add_argument(
+        "--preset",
+        choices=sorted(_PRESET_ALIASES),
+        help="start from a named preset (music-320, video-1080, archive-flac)",
+    )
+    download.add_argument(
+        "--subtitles",
+        nargs="?",
+        const="",
+        metavar="LANGS",
+        help="download subtitles, optionally for these languages (e.g. es,en)",
+    )
+    download.add_argument(
+        "--embed-subs",
+        dest="embed_subs",
+        action="store_true",
+        help="mux the subtitles into the media file",
+    )
+    download.add_argument(
+        "--concurrent",
+        type=_positive_int,
+        help="how many downloads to run at once",
+    )
+    download.add_argument(
+        "--shutdown-when-done",
+        dest="shutdown_when_done",
+        action="store_true",
+        help="power the machine off after a run with no failures",
+    )
+    download.add_argument(
         "--skip-metadata",
         action="store_true",
         help="download without resolving the title via metadata",
@@ -158,6 +188,11 @@ def _build_parser() -> argparse.ArgumentParser:
     serve.set_defaults(func=_cmd_serve)
 
     doctor = subparsers.add_parser("doctor", help="check the environment")
+    doctor.add_argument(
+        "--output",
+        type=Path,
+        help="also write a diagnostics report (version, tools, config) to this file",
+    )
     doctor.set_defaults(func=_cmd_doctor)
 
     history = subparsers.add_parser("history", help="list recent downloads")
@@ -166,6 +201,11 @@ def _build_parser() -> argparse.ArgumentParser:
         type=_positive_int,
         default=20,
         help="how many entries to show (default: 20)",
+    )
+    history.add_argument(
+        "--search",
+        dest="search_term",
+        help="only rows whose title, channel or path contain this text",
     )
     history.add_argument("--json", dest="as_json", action="store_true", help="print JSON")
     history.add_argument(
@@ -208,6 +248,20 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     scan.add_argument("--json", dest="as_json", action="store_true", help="print JSON")
     scan.set_defaults(func=_cmd_library_scan)
+    stats = library_sub.add_parser("stats", help="totals by month, format and channel")
+    stats.add_argument("--json", dest="as_json", action="store_true", help="print JSON")
+    stats.set_defaults(func=_cmd_library_stats)
+    duplicates = library_sub.add_parser(
+        "duplicates", help="find downloads that share size and duration"
+    )
+    duplicates.add_argument(
+        "--delete",
+        dest="do_delete",
+        action="store_true",
+        help="delete the extra copies (keeps the newest of each group)",
+    )
+    duplicates.add_argument("--json", dest="as_json", action="store_true", help="print JSON")
+    duplicates.set_defaults(func=_cmd_library_duplicates)
 
     settings = subparsers.add_parser("settings", help="read or change configuration values")
     settings.add_argument(
@@ -225,12 +279,26 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+_PRESET_ALIASES = {
+    "music-320": "Music 320",
+    "video-1080": "Video 1080",
+    "archive-flac": "Archive FLAC",
+}
+
 POLITE_RATE_LIMIT = "1M"
 POLITE_SLEEP_SECONDS = 2.0
 
 
 def _resolve_options(args: argparse.Namespace, config: AppConfig) -> DownloadOptions:
     options = config.to_download_options()
+    preset_name = getattr(args, "preset", None)
+    if preset_name:
+        from youmudow.domain.presets import find_preset
+
+        preset = find_preset(_PRESET_ALIASES[preset_name])
+        if preset is not None:
+            options.file_format = preset.options.file_format
+            options.quality = preset.options.quality
     if args.file_format:
         options.file_format = args.file_format
     if args.quality:
@@ -254,7 +322,33 @@ def _resolve_options(args: argparse.Namespace, config: AppConfig) -> DownloadOpt
         options.cookies_file = None
     if getattr(args, "split_chapters", False):
         options.split_chapters = True
+    if getattr(args, "subtitles", None) is not None:
+        from youmudow.domain.validators import normalize_subtitle_langs
+
+        options.subtitles = True
+        if args.subtitles:
+            options.subtitle_lang = normalize_subtitle_langs(args.subtitles)
+    if getattr(args, "embed_subs", False):
+        options.subtitles = True
+        options.embed_subtitles = True
     return options
+
+
+def _maybe_power_off(args: argparse.Namespace, failures: int) -> None:
+    """Power the machine off after a clean run, when the user asked for it."""
+    if not getattr(args, "shutdown_when_done", False):
+        return
+    if failures:
+        print(f"Staying up: {failures} download(s) failed.")
+        return
+    from youmudow.domain.power import poweroff_command
+
+    command = poweroff_command()
+    print(f"Shutting down: {' '.join(command)}")
+    try:
+        subprocess.Popen(command)
+    except OSError as exc:
+        print(f"Could not shut down: {exc}", file=sys.stderr)
 
 
 def _open_cli_store():
@@ -298,6 +392,8 @@ def _cmd_download_batch(args: argparse.Namespace, config: AppConfig) -> int:
     store = _open_cli_store()
 
     service = DownloadService()
+    if getattr(args, "concurrent", None):
+        service.set_max_concurrent(args.concurrent)
     service.set_log_callback(lambda line: None if args.as_json else print(line))
 
     results: list[dict[str, str]] = []
@@ -341,6 +437,7 @@ def _cmd_download_batch(args: argparse.Namespace, config: AppConfig) -> int:
         print(f"Downloaded {downloaded}, skipped {skipped}, failed {failed} of {len(urls)}")
         if blocked_by_cookies:
             print(summary["hint"], file=sys.stderr)
+    _maybe_power_off(args, failed)
     return 0 if failed == 0 else 1
 
 
@@ -385,6 +482,8 @@ def _cmd_download(args: argparse.Namespace, config: AppConfig) -> int:
         return 1
 
     service = DownloadService()
+    if getattr(args, "concurrent", None):
+        service.set_max_concurrent(args.concurrent)
     service.set_log_callback(print)
 
     def on_progress(percent: float, speed: str) -> None:
@@ -417,8 +516,10 @@ def _cmd_download(args: argparse.Namespace, config: AppConfig) -> int:
             finally:
                 store.close()
         print(f"Downloaded: {result.title} -> {destination}")
+        _maybe_power_off(args, failures=0)
         return 0
     print(f"Download failed: {result.error_message or 'unknown error'}", file=sys.stderr)
+    _maybe_power_off(args, failures=1)
     return 1
 
 
@@ -458,6 +559,7 @@ def _download_playlist(
     finally:
         if store is not None:
             store.close()
+    _maybe_power_off(args, failures)
     return 0 if failures == 0 else 1
 
 
@@ -494,7 +596,10 @@ def _cmd_history(args: argparse.Namespace, config: AppConfig) -> int:
         print("The download history is not available", file=sys.stderr)
         return 1
     try:
-        entries = store.history(args.limit)
+        if getattr(args, "search_term", None):
+            entries = store.search_history(args.search_term)[: args.limit]
+        else:
+            entries = store.history(args.limit)
     finally:
         store.close()
 
@@ -600,6 +705,113 @@ def _cmd_library_scan(args: argparse.Namespace, config: AppConfig) -> int:
     else:
         for item in orphans[:10]:
             print(f"  {item.path.name}")
+    return 0
+
+
+def _cmd_library_stats(args: argparse.Namespace, config: AppConfig) -> int:
+    from youmudow.domain.sizes import format_size
+
+    store = _open_cli_store()
+    if store is None:
+        print("The library is not available", file=sys.stderr)
+        return 1
+    try:
+        stats = store.stats()
+    finally:
+        store.close()
+
+    if args.as_json:
+        print(
+            json.dumps(
+                {
+                    "count": stats["count"],
+                    "total_bytes": stats["total_bytes"],
+                    "by_month": [
+                        {"month": bucket, "count": count, "bytes": size}
+                        for bucket, count, size in stats["by_month"]
+                    ],
+                    "by_format": [
+                        {"format": name, "count": count, "bytes": size}
+                        for name, count, size in stats["by_format"]
+                    ],
+                    "by_uploader": [
+                        {"uploader": name, "count": count, "bytes": size}
+                        for name, count, size in stats["by_uploader"]
+                    ],
+                }
+            )
+        )
+        return 0
+
+    print(f"{stats['count']} download(s), {format_size(stats['total_bytes'])}")
+    for title, rows in (
+        ("By format", stats["by_format"]),
+        ("By channel", stats["by_uploader"]),
+        ("By month", stats["by_month"]),
+    ):
+        if not rows:
+            continue
+        print(f"\n{title}")
+        for name, count, size in rows[:20]:
+            print(f"  {name or '-':<24} {count:>5}  {format_size(size):>10}")
+    return 0
+
+
+def _cmd_library_duplicates(args: argparse.Namespace, config: AppConfig) -> int:
+    from youmudow.domain.duplicates import find_duplicate_groups
+    from youmudow.domain.sizes import format_size
+
+    store = _open_cli_store()
+    if store is None:
+        print("The library is not available", file=sys.stderr)
+        return 1
+    deleted = 0
+    freed = 0
+    try:
+        groups = find_duplicate_groups(store.history())
+        if args.do_delete:
+            for group in groups:
+                for extra in group.extras:
+                    try:
+                        Path(extra.output_path).unlink(missing_ok=True)
+                    except OSError as exc:
+                        print(f"Could not delete {extra.output_path}: {exc}", file=sys.stderr)
+                        continue
+                    store.remove_history(extra)
+                    deleted += 1
+                    freed += extra.file_size_bytes
+    finally:
+        store.close()
+
+    if args.as_json:
+        payload = [
+            {
+                "keep": group.keep.output_path,
+                "extras": [entry.output_path for entry in group.extras],
+                "reclaim_bytes": group.reclaim_bytes,
+            }
+            for group in groups
+        ]
+        result: dict[str, object] = {"groups": payload}
+        if args.do_delete:
+            result["deleted"] = deleted
+            result["freed_bytes"] = freed
+        print(json.dumps(result))
+        return 0
+
+    if not groups:
+        print("No duplicates found.")
+        return 0
+    for group in groups:
+        print(f"{group.keep.title}  ({format_size(group.keep.file_size_bytes)} each)")
+        print(f"  keep:   {group.keep.output_path}")
+        for entry in group.extras:
+            print(f"  extra:  {entry.output_path}")
+    total = format_size(sum(group.reclaim_bytes for group in groups))
+    if args.do_delete:
+        print(f"\nDeleted {deleted} file(s), freed {format_size(freed)}.")
+    else:
+        print(f"\n{total} could be reclaimed; run with --delete to remove the extras.")
     return 0
 
 
@@ -717,6 +929,13 @@ def _cmd_doctor(args: argparse.Namespace, config: AppConfig) -> int:
 
     results = run_checks(output=config.output_path)
     print(format_report(results))
+    destination = getattr(args, "output", None)
+    if destination is not None:
+        from youmudow.services.diagnostics_service import export_diagnostics
+
+        snapshot = config.snapshot() if hasattr(config, "snapshot") else None
+        written = export_diagnostics(destination, config=snapshot)
+        print(f"Diagnostics written to {written}")
     return 0 if all(result.ok for result in results) else 1
 
 
