@@ -692,3 +692,24 @@ def test_disarming_cancels_the_pending_shutdown():
     controller.arm_shutdown()
     controller.disarm_shutdown()
     assert controller.should_auto_shutdown() is False
+
+
+def test_a_failed_download_notifies_with_a_retry_action(monkeypatch):
+    downloads = Mock()
+    controller = AppController(search_service=Mock(), download_service=downloads, config=None)
+    on_error = downloads.on_error.call_args.args[0]
+    calls = []
+    monkeypatch.setattr(
+        "youmudow.services.notification_service.notify",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+
+    on_error(Video(title="Song", url="https://x.test/1", status=DownloadStatus.ERROR))
+
+    assert calls
+    on_click = calls[0][1]["on_click"]
+    assert callable(on_click)
+    requeue = Mock()
+    controller.requeue_failed = requeue
+    on_click()
+    requeue.assert_called_once_with()

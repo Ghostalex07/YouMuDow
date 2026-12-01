@@ -16,6 +16,8 @@ from urllib.parse import urlparse
 
 from youmudow import __version__
 from youmudow.app.config import AppConfig
+from youmudow.app.settings import DEFAULT_SETTINGS, coerce_setting
+from youmudow.domain.duplicates import find_duplicate_groups
 from youmudow.domain.models import DownloadOptions, Video
 from youmudow.domain.validators import (
     SUPPORTED_FORMATS,
@@ -24,6 +26,7 @@ from youmudow.domain.validators import (
 )
 from youmudow.services.download_events import DownloadEvent
 from youmudow.services.download_service import DownloadService
+from youmudow.services.library_store import LibraryStore
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +68,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:
         self._dispatch("DELETE")
+
+    def do_PATCH(self) -> None:
+        self._dispatch("PATCH")
 
     # ------------------------------------------------------------------
     # Plumbing
@@ -148,6 +154,18 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 service.resume()
             self._respond(HTTPStatus.OK, {"paused": service.is_paused})
+            return
+
+        if method == "GET" and path == "/api/library/stats":
+            self._library_stats()
+            return
+
+        if method == "POST" and path == "/api/library/duplicates":
+            self._library_duplicates()
+            return
+
+        if path == "/api/settings" and method in ("GET", "PATCH"):
+            self._settings(method)
             return
 
         if method == "DELETE" and path.startswith("/api/queue/"):
@@ -242,6 +260,76 @@ class _Handler(BaseHTTPRequestHandler):
             {"queued": queued, "skipped": skipped, "rejected": rejected},
         )
 
+    def _library_stats(self) -> None:
+        store = self.server.store
+        if store is None:
+            self._respond(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "the library is not available"})
+            return
+        self._respond(HTTPStatus.OK, dict(store.stats()))
+
+    def _library_duplicates(self) -> None:
+        store = self.server.store
+        if store is None:
+            self._respond(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "the library is not available"})
+            return
+        body = self._read_body() or {}
+        do_delete = bool(body.get("delete", False))
+        groups = find_duplicate_groups(store.history())
+        deleted = 0
+        freed = 0
+        for group in groups:
+            if not do_delete:
+                break
+            for extra in group.extras:
+                try:
+                    Path(extra.output_path).unlink(missing_ok=True)
+                except OSError as exc:
+                    logger.warning("Could not delete %s: %s", extra.output_path, exc)
+                    continue
+                store.remove_history(extra)
+                deleted += 1
+                freed += extra.file_size_bytes
+        payload: dict[str, object] = {
+            "groups": [
+                {
+                    "keep": group.keep.output_path,
+                    "extras": [entry.output_path for entry in group.extras],
+                    "reclaim_bytes": group.reclaim_bytes,
+                }
+                for group in groups
+            ]
+        }
+        if do_delete:
+            payload["deleted"] = deleted
+            payload["freed_bytes"] = freed
+        self._respond(HTTPStatus.OK, payload)
+
+    def _settings(self, method: str) -> None:
+        config = self.server.config
+        if config is None:
+            self._respond(
+                HTTPStatus.SERVICE_UNAVAILABLE, {"error": "the configuration is not available"}
+            )
+            return
+        if method == "GET":
+            self._respond(HTTPStatus.OK, {"settings": config.snapshot()})
+            return
+        body = self._read_body()
+        if body is None:
+            self._respond(HTTPStatus.BAD_REQUEST, {"error": "expected a JSON object"})
+            return
+        unknown = sorted(key for key in body if key not in DEFAULT_SETTINGS)
+        if unknown:
+            self._respond(
+                HTTPStatus.BAD_REQUEST,
+                {"error": "unknown setting", "keys": unknown},
+            )
+            return
+        for key, value in body.items():
+            config.set(key, coerce_setting(key, value))
+        config.save()
+        self._respond(HTTPStatus.OK, {"updated": sorted(body)})
+
     def _delete(self, entry_id: str) -> None:
         service = self.server.service
         for video in service.queued_videos():
@@ -262,10 +350,14 @@ class DownloadHTTPServer(ThreadingHTTPServer):
         address: tuple[str, int],
         service: DownloadService,
         token: str | None,
+        store: LibraryStore | None = None,
+        config: AppConfig | None = None,
     ) -> None:
         super().__init__(address, _Handler)
         self.service = service
         self.token = token
+        self.store = store
+        self.config = config
         self.stopping = threading.Event()
         self._subscribers: set[queue.Queue] = set()
         self._subscribers_lock = threading.Lock()
@@ -300,6 +392,8 @@ def make_server(
     port: int,
     service: DownloadService,
     token: str | None = None,
+    store: LibraryStore | None = None,
+    config: AppConfig | None = None,
 ) -> DownloadHTTPServer:
     """Build (but do not start) the server.
 
@@ -308,7 +402,7 @@ def make_server(
     """
     if host not in LOOPBACK_HOSTS and not token:
         raise ValueError("a token is required when the server listens beyond localhost")
-    httpd = DownloadHTTPServer((host, port), service, token)
+    httpd = DownloadHTTPServer((host, port), service, token, store=store, config=config)
     service.on_event(lambda event: httpd.broadcast(_event_payload(event)))
     return httpd
 
@@ -337,7 +431,10 @@ def serve(
         logger.info("Restored %s download(s) from the saved queue", restored)
     service.start()
 
-    httpd = make_server(host, port, service, token)
+    from youmudow.bootstrap import open_library_store
+
+    store = open_library_store(quiet=True)
+    httpd = make_server(host, port, service, token, store=store, config=config)
     logger.info("Listening on http://%s:%s", host, httpd.server_address[1])
     try:
         httpd.serve_forever()
@@ -346,4 +443,6 @@ def serve(
     finally:
         httpd.server_close()
         service.stop()
+        if store is not None:
+            store.close()
     return 0

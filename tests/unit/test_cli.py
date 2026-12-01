@@ -965,3 +965,38 @@ class TestProxyAndRetries:
             )
             cli.main(["download", "https://x.test/v", "--retries", "4"])
         service.set_max_retries.assert_called_once_with(4)
+
+
+class TestMoreCliEdges:
+    def test_remove_an_unknown_url_says_so(self, tmp_path, monkeypatch, capsys):
+        store = _seeded_store(tmp_path, monkeypatch)
+        store.close()
+
+        assert cli.main(["library", "remove", "https://x.test/absent"]) == 1
+
+        assert "not in the library" in capsys.readouterr().err.lower()
+
+    def test_history_search_without_matches_prints_the_empty_state(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        store = _seeded_store(tmp_path, monkeypatch)
+        store.close()
+
+        assert cli.main(["history", "--search", "nothing-matches"]) == 0
+
+        assert "No downloads" in capsys.readouterr().out
+
+    def test_a_missing_config_file_falls_back_to_the_defaults(self, tmp_path, capsys):
+        assert (
+            cli.main(["--config", str(tmp_path / "absent.json"), "settings", "--get", "format"])
+            == 0
+        )
+
+        assert "mp3" in capsys.readouterr().out
+
+    def test_unknown_setting_exits_with_one(self, tmp_path, capsys):
+        config = tmp_path / "config.json"
+
+        assert cli.main(["--config", str(config), "settings", "--set", "nope=1"]) == 1
+
+        assert "unknown setting" in capsys.readouterr().err

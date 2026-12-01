@@ -68,16 +68,27 @@ Rutas: `POST /api/downloads`, `POST /api/downloads/batch`, `GET /api/downloads`,
 `POST /api/queue/pause|resume`, `DELETE /api/queue/{id}`, `GET /api/health` y
 `GET /api/events` (SSE). Solo escucha en localhost salvo que pases `--token`.
 
-## Lotes desde la terminal
+## La terminal
 
 ```bash
 youmudow-cli download --from-file canciones.txt --format mp3 --polite --json
-youmudow-cli history --limit 20
-youmudow-cli queue
+youmudow-cli download "URL" --preset music-320 --subtitles es,en
+youmudow-cli download "URL" --dry-run          # enseña el plan, sin red
+youmudow-cli history --search "benito" --csv historial.csv
+youmudow-cli queue add URL...                  # encola desde un script
+youmudow-cli library scan ~/Music --import     # añade lo que falte
+youmudow-cli library stats                     # formatos, canales y meses
+youmudow-cli library duplicates --delete       # borra copias repetidas
+youmudow-cli settings --set max_retries=3
+youmudow-cli doctor --output informe.txt
+youmudow-cli completion bash                   # autocompletado
 ```
 
 `--from-file` acepta una URL por línea o un CSV, salta lo que ya está en la
 biblioteca y `--json` devuelve `requested/downloaded/skipped/failed`.
+Las opciones de descarga incluyen presets, subtítulos, proxy, concurrencia,
+reintentos y apagado al terminar; `--config` permite usar otro fichero de
+ajustes.
 
 ## Ficheros
 
