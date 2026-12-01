@@ -232,6 +232,9 @@ def build_download_args(
 
     if retries is not None:
         args.extend(["--retries", str(retries)])
+    proxy = getattr(getattr(video, "options", None), "proxy", "")
+    if isinstance(proxy, str) and proxy:
+        args.extend(["--proxy", proxy])
 
     if opts.split_chapters:
         args.append("--split-chapters")

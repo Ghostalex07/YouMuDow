@@ -104,7 +104,15 @@ GUIDE_SECTIONS: tuple[tuple[str, str], ...] = (
             "a headless HTTP server (youmudow-cli serve --token SECRET) so a "
             "phone or another machine can queue downloads into the same library. "
             "Download --from-file urls.txt takes a whole list and skips what is "
-            "already in the history."
+            "already in the history. The same downloads accept --preset "
+            "music-320, --subtitles es,en, --embed-subs, --concurrent N and "
+            "--shutdown-when-done. youmudow-cli history --search TEXT filters the "
+            "library, youmudow-cli library stats shows totals, library duplicates "
+            "finds files that share size and duration (--delete removes the "
+            "extras), and doctor --output diag.txt writes a support report. "
+            "queue run downloads what is already queued, --dry-run says what a "
+            "run would do without using the network, and completion bash|zsh|fish "
+            "prints a shell completion script."
         ),
     ),
 )
