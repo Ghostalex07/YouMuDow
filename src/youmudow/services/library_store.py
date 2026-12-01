@@ -9,12 +9,13 @@ import json
 import logging
 import sqlite3
 import threading
-from collections.abc import Callable
-from datetime import datetime
+from collections.abc import Callable, Iterable
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypedDict
 
 from youmudow.domain.models import HistoryEntry
+from youmudow.services.folder_scan import ScannedFile
 
 logger = logging.getLogger(__name__)
 
@@ -258,6 +259,30 @@ class LibraryStore:
                 (row["uploader"], int(row["n"]), int(row["size"])) for row in by_uploader
             ],
         }
+
+    def add_scanned_files(self, files: Iterable[ScannedFile]) -> int:
+        """Record media files found on disk, returning how many were added."""
+        added = 0
+        for item in files:
+            try:
+                stat = item.path.stat()
+            except OSError:
+                continue
+            self.add_history(
+                HistoryEntry(
+                    title=item.path.stem,
+                    url=f"file://{item.path.resolve()}",
+                    uploader="",
+                    file_format=item.path.suffix.lstrip(".").lower(),
+                    output_path=str(item.path),
+                    downloaded_at=datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(
+                        timespec="seconds"
+                    ),
+                    file_size_bytes=stat.st_size,
+                )
+            )
+            added += 1
+        return added
 
     def missing_downloads(self) -> list[HistoryEntry]:
         """History rows whose file is gone or was never recorded."""
