@@ -33,22 +33,43 @@ exhausted, and the button disables itself.
 
 ## Command-Line Interface
 
-The `youmudow-cli` entry point provides a headless alternative that reuses the
-same services as the GUI:
+`youmudow-cli` is a headless front end over the same services as the window:
+same queue, same SQLite library, same configuration.
 
 ```bash
 youmudow-cli download "URL" --format mp3 --quality 320kbps --output ~/Downloads
-youmudow-cli download "SEARCH QUERY" --skip-metadata
-youmudow-cli download "https://www.youtube.com/playlist?list=..." --limit 25
-youmudow-cli search "lofi beats" --limit 10
-youmudow-cli --version
+youmudow-cli download "URL" --preset music-320 --subtitles es,en
+youmudow-cli download --from-file canciones.txt --polite --json
+youmudow-cli download "URL" --dry-run          # show the plan, no network
+youmudow-cli search "lofi beats" --limit 10 --json
 ```
 
-- `download` options: `--format` (mp3, m4a, flac, wav, ogg, opus, aac, mp4, ...),
-  `--quality` (bitrate or resolution), `--output DIR`, `--skip-metadata`
-  (skip title resolution and download the URL directly), `--limit N` for
-  playlists and channels (1-500).
-- `search` options: `--limit N` (default 10).
+Download options: `--format`, `--quality`, `--output DIR`, `--limit N`
+(1-500, playlists and channels), `--preset music-320|video-1080|archive-flac`
+(explicit `--format`/`--quality` win), `--subtitles [LANGS]`, `--embed-subs`,
+`--split-chapters`, `--cookies FILE`, `--browser NAME`, `--rate-limit RATE`,
+`--sleep SECONDS`, `--polite` (1M-rate limit plus a 2 s pause between requests),
+`--proxy URL`, `--concurrent N`, `--retries N`, `--shutdown-when-done`,
+`--skip-metadata`, `--from-file PATH`, `--json`, `--dry-run`.
+
+Library and queue commands:
+
+```bash
+youmudow-cli history [--limit N] [--json] [--csv FILE] [--search TEXT] [--clear]
+youmudow-cli queue [--json] [--clear] | queue add URL... | queue run
+youmudow-cli library check [--json]
+youmudow-cli library scan FOLDER [--import] [--json]
+youmudow-cli library stats [--json]
+youmudow-cli library duplicates [--delete] [--json]
+youmudow-cli library remove URL | library remove --missing
+```
+
+Other commands: `settings --set KEY=VALUE`/`--get KEY`/`--json`,
+`doctor [--output FILE]`, `update`, `serve`, `completion bash|zsh|fish`,
+`--version`.
+
+Global flags: `--config FILE` (use another configuration file), `-v/--verbose`,
+`-q/--quiet`, `--no-color`.
 
 ## Configuration
 

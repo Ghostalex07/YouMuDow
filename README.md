@@ -163,6 +163,9 @@ curl -s -H "Authorization: Bearer SECRET" -H "Content-Type: application/json" \
 | `GET /api/downloads` | Queue, active downloads, paused flag |
 | `POST /api/queue/pause` / `resume` | Pause or resume the queue |
 | `DELETE /api/queue/{id}` | Drop a queued entry |
+| `GET /api/library/stats` | Library totals plus breakdown by month, format and channel |
+| `POST /api/library/duplicates` | Duplicate groups; `{"delete": true}` removes the extra copies |
+| `GET /api/settings` / `PATCH` | Read the configuration, or change known keys |
 | `GET /api/health` | Version, queue size, active count |
 | `GET /api/events` | Server-sent events with live progress |
 

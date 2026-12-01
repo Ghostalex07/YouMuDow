@@ -7,9 +7,12 @@ import urllib.request
 
 import pytest
 
+from youmudow.app.config import AppConfig
 from youmudow.domain.enums import DownloadStatus
+from youmudow.domain.models import HistoryEntry
 from youmudow.server import make_server
 from youmudow.services.download_service import DownloadService
+from youmudow.services.library_store import LibraryStore
 
 
 class FakeAdapter:
@@ -21,13 +24,16 @@ class FakeAdapter:
 @pytest.fixture
 def server(tmp_path):
     service = DownloadService(adapter=FakeAdapter(), default_output_path=tmp_path)
-    httpd = make_server("127.0.0.1", 0, service, token="secret")
+    store = LibraryStore(tmp_path / "library.db")
+    config = AppConfig(path=tmp_path / "config.json")
+    httpd = make_server("127.0.0.1", 0, service, token="secret", store=store, config=config)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
-    yield f"http://127.0.0.1:{httpd.server_address[1]}", service
+    yield f"http://127.0.0.1:{httpd.server_address[1]}", service, store, config, tmp_path
     httpd.shutdown()
     httpd.server_close()
     service.stop()
+    store.close()
 
 
 def call(base, method, path, body=None, token="secret"):
@@ -45,7 +51,7 @@ def call(base, method, path, body=None, token="secret"):
 
 
 def test_health_reports_the_version(server):
-    base, _ = server
+    base, *_ = server
     status, payload = call(base, "GET", "/api/health")
     assert status == 200
     assert payload["status"] == "ok"
@@ -53,13 +59,13 @@ def test_health_reports_the_version(server):
 
 
 def test_requests_without_the_token_are_rejected(server):
-    base, _ = server
+    base, *_ = server
     status, _payload = call(base, "GET", "/api/health", token=None)
     assert status == 401
 
 
 def test_enqueue_adds_to_the_shared_queue(server):
-    base, _service = server
+    base, _service, *_ = server
     status, payload = call(base, "POST", "/api/downloads", {"url": "https://x.test/a"})
     assert status == 202
     assert payload["queued"] == 1
@@ -70,14 +76,14 @@ def test_enqueue_adds_to_the_shared_queue(server):
 
 
 def test_unsupported_url_is_rejected(server):
-    base, _ = server
+    base, *_ = server
     status, payload = call(base, "POST", "/api/downloads", {"url": "not a url"})
     assert status == 400
     assert "url" in payload["error"].lower()
 
 
 def test_unknown_format_is_rejected(server):
-    base, _ = server
+    base, *_ = server
     status, payload = call(
         base, "POST", "/api/downloads", {"url": "https://x.test/a", "format": "wav9"}
     )
@@ -86,13 +92,13 @@ def test_unknown_format_is_rejected(server):
 
 
 def test_malformed_json_is_rejected(server):
-    base, _ = server
+    base, *_ = server
     status, _payload = call(base, "POST", "/api/downloads", b"{not json")
     assert status == 400
 
 
 def test_pause_and_resume(server):
-    base, _service = server
+    base, _service, *_ = server
     assert call(base, "POST", "/api/queue/pause")[0] == 200
     assert call(base, "GET", "/api/downloads")[1]["paused"] is True
     assert call(base, "POST", "/api/queue/resume")[0] == 200
@@ -100,7 +106,7 @@ def test_pause_and_resume(server):
 
 
 def test_delete_removes_a_queued_entry(server):
-    base, service = server
+    base, service, *_ = server
     call(base, "POST", "/api/downloads", {"url": "https://x.test/a"})
     call(base, "POST", "/api/downloads", {"url": "https://x.test/b"})
     first = service.queued_videos()[0]
@@ -111,13 +117,13 @@ def test_delete_removes_a_queued_entry(server):
 
 
 def test_delete_of_an_unknown_entry_is_a_404(server):
-    base, _ = server
+    base, *_ = server
     status, _payload = call(base, "DELETE", "/api/queue/nope")
     assert status == 404
 
 
 def test_unknown_route_is_a_404(server):
-    base, _ = server
+    base, *_ = server
     assert call(base, "GET", "/api/nope")[0] == 404
 
 
@@ -128,7 +134,7 @@ def test_non_loopback_binds_require_a_token(tmp_path):
 
 
 def test_batch_endpoint_queues_and_skips(server):
-    base, service = server
+    base, service, *_ = server
     status, payload = call(
         base,
         "POST",
@@ -150,7 +156,7 @@ def test_batch_endpoint_queues_and_skips(server):
 
 
 def test_batch_endpoint_rejects_a_missing_list(server):
-    base, _ = server
+    base, *_ = server
     status, payload = call(base, "POST", "/api/downloads/batch", {"urls": "nope"})
     assert status == 400
     assert "urls" in payload["error"]
@@ -159,7 +165,7 @@ def test_batch_endpoint_rejects_a_missing_list(server):
 def test_event_stream_pushes_download_events(server):
     import http.client
 
-    base, _service = server
+    base, _service, *_ = server
     host_port = base.replace("http://", "").split(":")
     connection = http.client.HTTPConnection(host_port[0], int(host_port[1]), timeout=5)
     connection.request("GET", "/api/events", headers={"Authorization": "Bearer secret"})
@@ -184,6 +190,121 @@ def test_event_stream_pushes_download_events(server):
 
 
 def test_event_stream_requires_the_token(server):
-    base, _ = server
+    base, *_ = server
     status, _payload = call(base, "GET", "/api/events", token=None)
     assert status == 401
+
+
+def _seed(store, folder, name, size, duration, when):
+    path = folder / name
+    path.write_bytes(b"x" * size)
+    store.add_history(
+        HistoryEntry(
+            title=name,
+            url=f"https://x.test/{name}",
+            uploader="U",
+            file_format="mp3",
+            output_path=str(path),
+            file_size_bytes=size,
+            duration=duration,
+            downloaded_at=when,
+        )
+    )
+    return path
+
+
+def test_library_stats_route_summarizes_the_library(server):
+    base, _service, store, _config, folder = server
+    _seed(store, folder, "a.mp3", 100, 30, "2026-12-01T10:00:00+00:00")
+
+    status, payload = call(base, "GET", "/api/library/stats")
+
+    assert status == 200
+    assert payload["count"] == 1
+    assert payload["total_bytes"] == 100
+
+
+def test_duplicates_route_lists_groups_without_touching_files(server):
+    base, _service, store, _config, folder = server
+    first = _seed(store, folder, "one.mp3", 100, 30, "2026-12-01T10:00:00+00:00")
+    second = _seed(store, folder, "two.mp3", 100, 30, "2026-12-02T10:00:00+00:00")
+
+    status, payload = call(base, "POST", "/api/library/duplicates", {})
+
+    assert status == 200
+    assert len(payload["groups"]) == 1
+    assert first.exists() and second.exists()
+    assert "deleted" not in payload
+
+
+def test_duplicates_route_can_delete_the_extra_copies(server):
+    base, _service, store, _config, folder = server
+    first = _seed(store, folder, "one.mp3", 100, 30, "2026-12-01T10:00:00+00:00")
+    second = _seed(store, folder, "two.mp3", 100, 30, "2026-12-02T10:00:00+00:00")
+
+    status, payload = call(base, "POST", "/api/library/duplicates", {"delete": True})
+
+    assert status == 200
+    assert payload["deleted"] == 1
+    assert payload["freed_bytes"] == 100
+    assert second.exists()  # the newest copy is the keeper
+    assert not first.exists()
+
+
+def test_settings_route_returns_the_current_configuration(server):
+    base, *_rest = server
+    status, payload = call(base, "GET", "/api/settings")
+
+    assert status == 200
+    assert payload["settings"]["format"] == "mp3"
+
+
+def test_settings_route_updates_known_keys(server):
+    base, _service, _store, config, _folder = server
+    status, payload = call(base, "PATCH", "/api/settings", {"max_retries": "4"})
+
+    assert status == 200
+    assert payload["updated"] == ["max_retries"]
+    assert config.get("max_retries") == 4
+
+
+def test_settings_route_rejects_unknown_keys(server):
+    base, *_rest = server
+    status, payload = call(base, "PATCH", "/api/settings", {"nope": 1})
+
+    assert status == 400
+    assert payload["keys"] == ["nope"]
+
+
+def test_library_routes_say_so_when_there_is_no_library(tmp_path):
+    service = DownloadService(adapter=FakeAdapter(), default_output_path=tmp_path)
+    httpd = make_server("127.0.0.1", 0, service)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        assert call(base, "GET", "/api/library/stats", token=None)[0] == 503
+        assert call(base, "POST", "/api/library/duplicates", {}, token=None)[0] == 503
+        assert call(base, "GET", "/api/settings", token=None)[0] == 503
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        service.stop()
+
+
+def test_unknown_quality_is_rejected(server):
+    base, *_rest = server
+    status, payload = call(
+        base, "POST", "/api/downloads", {"url": "https://x.test/a", "quality": "9999k"}
+    )
+
+    assert status == 400
+    assert "unknown quality" in payload["error"]
+
+
+def test_stats_route_reports_the_format_breakdown(server):
+    base, _service, store, _config, folder = server
+    _seed(store, folder, "a.mp3", 100, 30, "2026-12-01T10:00:00+00:00")
+
+    _status, payload = call(base, "GET", "/api/library/stats")
+
+    assert payload["by_format"][0][0] == "mp3"

@@ -566,6 +566,12 @@ class AppController:
             self._state_manager.finish_download(video)
             msg = video.error_message or "Download failed"
             emit_log(f"[ERROR] {video.title} - {msg}", level="error")
+            from youmudow.services.notification_service import notify
+
+            def retry_failed() -> None:
+                self.requeue_failed()
+
+            notify("YouMuDow", f"Failed: {video.title}", on_click=retry_failed)
             if self._download_complete_callback:
                 self._download_complete_callback(video)
 

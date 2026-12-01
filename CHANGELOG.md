@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.31.0] - 2026-12-01
+
+### Added
+
+- The headless server exposes the library and the settings:
+  `GET /api/library/stats`, `POST /api/library/duplicates` (with
+  `{"delete": true}` to remove the extra copies), `GET /api/settings` and
+  `PATCH /api/settings`
+- Failure notifications offer a **Retry** button on Linux (`notify-send
+  --action`), which re-queues every failed download
+- `docs/README.es.md` and `docs/usage.md` document the whole CLI surface added
+  since 1.21
+
 ## [1.30.0] - 2026-12-01
 
 ### Added

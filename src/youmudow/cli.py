@@ -1018,6 +1018,9 @@ def _cmd_library_remove(args: argparse.Namespace, config: AppConfig) -> int:
                     removed += 1
     finally:
         store.close()
+    if removed == 0 and not args.remove_missing:
+        print(f"{args.target} is not in the library.", file=sys.stderr)
+        return 1
     print(f"Removed {removed} entr{'y' if removed == 1 else 'ies'}.")
     return 0
 
