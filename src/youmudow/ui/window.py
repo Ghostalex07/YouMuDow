@@ -18,13 +18,12 @@ from typing import TYPE_CHECKING, Any
 
 from youmudow import __version__
 from youmudow.app.events import EventBus, EventType, get_event_bus
-from youmudow.app.state import AppMode, AppState, AppStateData
+from youmudow.app.state import AppStateData
 from youmudow.domain.enums import DownloadStatus
 from youmudow.domain.models import Video
 from youmudow.domain.power import poweroff_command
 from youmudow.domain.sizes import format_size
 from youmudow.domain.storage import free_bytes, has_room_for
-from youmudow.domain.validators import is_playlist_url, is_supported_url
 from youmudow.i18n import t
 from youmudow.paths import cache_dir
 from youmudow.services.folder_scan import ScannedFile
@@ -32,7 +31,6 @@ from youmudow.services.thumbnail_cache import ThumbnailCache
 from youmudow.services.thumbnail_loader import ThumbnailLoader
 from youmudow.services.thumbnail_service import ThumbnailService
 from youmudow.ui.actions import choose_output_folder, export_logs, open_output_folder
-from youmudow.ui.background import run_in_background
 from youmudow.ui.dnd import create_root, register_drop_target
 from youmudow.ui.protocols import (
     AppControllerProtocol,
@@ -68,7 +66,9 @@ from youmudow.ui.widgets.status_bar import StatusBar
 from youmudow.ui.window_actions import WindowActions
 from youmudow.ui.window_lifecycle import WindowLifecycle
 from youmudow.ui.window_menu import WindowMenu
+from youmudow.ui.window_search import WindowSearch
 from youmudow.ui.window_settings import apply_settings
+from youmudow.ui.window_state import WindowState
 
 if TYPE_CHECKING:
     from youmudow.app.controller import AppController
@@ -95,6 +95,8 @@ class MainWindow(MainWindowProtocol):
         self._actions = WindowActions(self)
         self._shutdown_after_id: str | None = None
         self._lifecycle = WindowLifecycle(self)
+        self._search = WindowSearch(self)
+        self._state = WindowState(self)
         self._menu = WindowMenu(self)
         self._controller_impl: AppControllerProtocol = controller
         self._tk_root = create_root()
@@ -115,10 +117,6 @@ class MainWindow(MainWindowProtocol):
         self._tray: TrayIcon | None = None
         self._selected_video_impl: Video | None = None
         self._is_searching = False
-        self._playlist_url = ""
-        self._playlist_loaded: list[Video] = []
-        self._playlist_has_more_impl = False
-        self._playlist_page_size = 50
         self._guide_panel: GuidePanel | None = None
         self._guide_tab: tk.Frame | None = None
         self._is_downloading = False
@@ -469,106 +467,16 @@ class MainWindow(MainWindowProtocol):
         self._update_button_states()
 
     def _setup_state_observer(self) -> None:
-        self._pending_snapshot: AppStateData | None = None
-        self._refresh_scheduled = False
-
-        def on_state_change(snapshot: AppStateData) -> None:
-            # Coalesce bursts: the service emits several events per download and
-            # applying every snapshot costs a full queue repaint each time.
-            self._pending_snapshot = snapshot
-            if self._refresh_scheduled:
-                return
-            self._refresh_scheduled = True
-            try:
-                self._tk_root.after(16, self._flush_state_refresh)
-            except (tk.TclError, RuntimeError):
-                self._refresh_scheduled = False
-
-        self._controller.state.on_change(on_state_change)
+        self._state.attach()
 
     def _flush_state_refresh(self) -> None:
-        snapshot, self._pending_snapshot = self._pending_snapshot, None
-        self._refresh_scheduled = False
-        if snapshot is not None:
-            self._update_from_snapshot(snapshot)
+        self._state.flush()
 
     def _update_from_snapshot(self, snapshot: AppStateData) -> None:
         try:
-            self._apply_snapshot(snapshot)
+            self._state.apply(snapshot)
         except Exception:
             logger.exception("Failed to apply state snapshot")
-
-    def _apply_snapshot(self, snapshot: AppStateData) -> None:
-        self._is_downloading = snapshot.state is AppState.DOWNLOADING
-        status_bar = self._status_bar
-        detail_panel = self._detail_panel_widget
-
-        if snapshot.state is AppState.SEARCHING:
-            self._is_searching = True
-            self._set_status(t("Searching..."))
-        elif snapshot.state is AppState.DOWNLOADING:
-            self._is_searching = False
-            if snapshot.active_downloads:
-                active = snapshot.active_downloads[0]
-                if status_bar is not None:
-                    status_bar.progress_var.set(active.progress)
-                speed_info = (
-                    f" · {active.speed}"
-                    if active.speed and active.speed != "Calculating..."
-                    else ""
-                )
-                eta_info = f" · ETA {active.eta}" if active.eta and active.eta != "00:00" else ""
-                self._set_status(
-                    t(
-                        "Downloading: {percent}",
-                        percent=f"{active.progress:.1f}%{speed_info}{eta_info}",
-                    )
-                )
-                if status_bar is not None:
-                    status_bar.set_progress_color(_c("primary"))
-            else:
-                if status_bar is not None:
-                    status_bar.progress_var.set(0)
-                    status_bar.set_progress_color(_c("primary"))
-                self._set_status(t("Downloading..."))
-        elif snapshot.state is AppState.ERROR:
-            search_failed = self._is_searching
-            self._is_searching = False
-            self._is_downloading = False
-            if search_failed:
-                results_cards = self._results_cards
-                if results_cards is not None:
-                    results_cards.clear_results()
-            self._set_status(
-                t("Error: {message}", message=snapshot.error_message)
-                if snapshot.error_message
-                else t("Error occurred")
-            )
-            if status_bar is not None:
-                status_bar.progress_var.set(0)
-                status_bar.set_progress_color(_c("error"))
-        else:
-            self._is_searching = False
-            self._is_downloading = False
-            self._set_status(t("Ready") if snapshot.state is AppState.IDLE else snapshot.state.name)
-            if not snapshot.active_downloads and status_bar is not None:
-                status_bar.progress_var.set(0)
-                status_bar.set_progress_color(_c("border"))
-
-        self._update_button_states()
-        if detail_panel is not None:
-            # Always feed the panel: it decides by itself whether it has enough
-            # work to appear, which keeps the first-run window free of an empty
-            # table.
-            detail_panel.update_queue(snapshot)
-        if status_bar is not None:
-            self._tk_root.after(50, status_bar.update_progress_bar)
-
-        mode_is_debug = snapshot.mode is AppMode.DEBUG
-        if mode_is_debug != self._debug_mode:
-            self._debug_mode = mode_is_debug
-            self._debug_var.set(mode_is_debug)
-            self._update_debug_visibility()
 
     def _set_status(self, message: str) -> None:
         status_bar = self._status_bar
@@ -738,41 +646,10 @@ class MainWindow(MainWindowProtocol):
     # ------------------------------------------------------------------
 
     def _on_search(self) -> None:
-        search_bar = self._search_bar
-        results_cards = self._results_cards
-        if search_bar is None or results_cards is None:
-            return
-        query = search_bar.get_query()
-        if not query or self._is_searching:
-            return
-
-        self._is_searching = True
-        self._set_status(t("Searching..."))
-        self._update_button_states()
-        results_cards.is_playlist = False
-        results_cards.playlist_videos = []
-        results_cards.clear_results()
-        self._playlist_url = ""
-        self._playlist_loaded = []
-        self._playlist_has_more_impl = False
-
-        if self._config:
-            self._config.add_search(query)
-            search_bar.update_history(self._config.get_search_history())
-
-        if is_supported_url(query):
-            if is_playlist_url(query):
-                results_cards.is_playlist = True
-                self._handle_playlist_input(query)
-            else:
-                self._handle_url_input(query)
-        else:
-            results_cards.show_loading()
-            self._controller.search(query)
+        self._search.start()
 
     def _handle_url_input(self, url: str) -> None:
-        self._set_status(t("Fetching video info..."))
-        self._controller.search_url(url)
+        self._search.handle_url(url)
 
     def _on_cancel_download(self) -> None:
         self._controller.stop_downloads()
@@ -805,52 +682,26 @@ class MainWindow(MainWindowProtocol):
         self._on_cancel_search()
 
     def _on_cancel_search(self) -> None:
-        self._controller.cancel_search()
-        self._is_searching = False
-        self._set_status(t("Search cancelled"))
-        self._update_button_states()
+        self._search.cancel()
 
     def _handle_playlist_input(self, url: str) -> None:
-        self._playlist_url = url
-        self._playlist_loaded = []
-        self._playlist_has_more_impl = False
-        self._playlist_page_size = self._config.playlist_limit if self._config else 50
-        self._request_playlist_page(start=1)
+        self._search.handle_playlist(url)
 
     @property
     def _playlist_has_more(self) -> bool:
-        return self._playlist_has_more_impl
+        return self._search.has_more
 
     def _load_more_playlist(self) -> None:
-        """Fetch the next page of the playlist currently on screen."""
-        if not self._playlist_has_more or self._is_searching:
-            return
-        self._request_playlist_page(start=len(self._playlist_loaded) + 1)
+        self._search.load_more()
 
     def _request_playlist_page(self, start: int) -> None:
-        url = self._playlist_url
-        page_size = self._playlist_page_size
-        self._is_searching = True
-        self._set_status("Loading more..." if start > 1 else "Fetching playlist...")
-        self._update_button_states()
-
-        def do_fetch() -> list[Video]:
-            return self._controller.search_playlist(url, limit=page_size, start=start)
-
-        def done(videos: list[Video]) -> None:
-            self._on_playlist_page(start, videos)
-
-        run_in_background(self, do_fetch, done, name="playlist-fetch")
+        self._search.request_page(start)
 
     def _on_playlist_page(self, start: int, videos: list[Video]) -> None:
-        if start <= 1:
-            self._playlist_loaded = list(videos)
-        else:
-            known = {video.url for video in self._playlist_loaded}
-            self._playlist_loaded.extend(v for v in videos if v.url not in known)
-        # A full page means there may be more; yt-dlp gives no total upfront.
-        self._playlist_has_more_impl = len(videos) == self._playlist_page_size
-        self._on_playlist_complete(self._playlist_loaded)
+        self._search.on_page(start, videos)
+
+    def _on_playlist_complete(self, videos: list[Video]) -> None:
+        self._search.on_complete(videos)
 
     def _schedule(self, callback: Callable[..., Any], *args: Any) -> None:
         """Schedule a callback on the Tk main loop.
@@ -865,24 +716,6 @@ class MainWindow(MainWindowProtocol):
                 "Main window closed, dropping scheduled callback",
                 exc_info=True,
             )
-
-    def _on_playlist_complete(self, videos: list[Video]) -> None:
-        results_cards = self._results_cards
-        if videos:
-            if results_cards is not None:
-                results_cards.update_results(videos)
-                results_cards.playlist_videos = videos
-                results_cards.select(0, notify=False)
-            self._selected_video_impl = videos[0]
-            detail_panel = self._detail_panel_widget
-            if detail_panel is not None:
-                detail_panel.update_detail_panel(videos[0])
-            self._load_formats_for(videos[0])
-            self._set_status(t("Playlist: {count} videos", count=len(videos)))
-        else:
-            self._set_status(t("Failed to fetch playlist"))
-        self._is_searching = False
-        self._update_button_states()
 
     # ------------------------------------------------------------------
     # Startup and maintenance actions

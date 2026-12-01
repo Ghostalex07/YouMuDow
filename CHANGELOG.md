@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.31.1] - 2026-12-01
+
+### Changed
+
+- `youmudow-cli`'s argument parser lives in `cli_parser.py`; `cli.py` keeps the
+  command handlers and drops from 1164 to 853 lines
+- The window's search and playlist paging moved to `ui/window_search.py`, which
+  also owns the paging state, and the state observer moved to
+  `ui/window_state.py`; `window.py` drops from 1117 to 950 lines
+- No behaviour change: every command, shortcut and screen works as before
+
 ## [1.31.0] - 2026-12-01
 
 ### Added
