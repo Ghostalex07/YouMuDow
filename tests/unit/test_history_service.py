@@ -106,3 +106,16 @@ class TestHistoryService:
             hs.add(make_video(url="https://example.com/new"), "/tmp/new.mp3", "mp3")
         assert list(temp_history_file.parent.glob("*.tmp")) == []
         assert temp_history_file.read_text(encoding="utf-8") == before
+
+
+def test_add_dedups_beyond_the_first_fifty_entries(tmp_path, monkeypatch):
+    from youmudow.services import history_service as hs
+
+    monkeypatch.setattr(hs, "HISTORY_FILE", tmp_path / "history.json")
+    service = HistoryService()
+    for i in range(60):
+        service.add(
+            Video(title=str(i), url=f"https://x.test/{i}"), output_path="x", file_format="mp3"
+        )
+    service.add(Video(title="again", url="https://x.test/0"), output_path="x", file_format="mp3")
+    assert sum(1 for e in service.get_all() if e.url == "https://x.test/0") == 1

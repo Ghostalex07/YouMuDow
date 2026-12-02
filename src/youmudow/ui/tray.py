@@ -38,6 +38,7 @@ class TrayIcon:
         self._on_start_queue = on_start_queue
         self._image_factory = image_factory or default_image
         self._icon: Any = None
+        self._thread: threading.Thread | None = None
 
     @property
     def available(self) -> bool:
@@ -81,7 +82,9 @@ class TrayIcon:
             finally:
                 ready.set()
 
-        threading.Thread(target=run_icon, daemon=True).start()
+        icon_thread = threading.Thread(target=run_icon, daemon=True)
+        self._thread = icon_thread
+        icon_thread.start()
         ready.wait(timeout)
         if failure or not getattr(icon, "visible", True):
             logger.warning("The tray icon did not start; continuing without it")
@@ -104,3 +107,6 @@ class TrayIcon:
             icon.stop()
         except Exception as exc:  # noqa: BLE001 - stopping a dead icon is not fatal
             logger.debug("Could not stop the tray icon: %s", exc)
+        thread, self._thread = self._thread, None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=1.0)

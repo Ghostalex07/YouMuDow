@@ -74,12 +74,12 @@ class HistoryService:
             self._store.add_history(entry)
             return
         with self._lock:
-            recent_urls = {e.url for e in self._entries[:50]}
-            if entry.url not in recent_urls:
-                self._entries.insert(0, entry)
-                if len(self._entries) > MAX_HISTORY:
-                    self._entries = self._entries[:MAX_HISTORY]
-                self._save()
+            if any(e.url == entry.url for e in self._entries):
+                return
+            self._entries.insert(0, entry)
+            if len(self._entries) > MAX_HISTORY:
+                self._entries = self._entries[:MAX_HISTORY]
+            self._save()
 
     def get_all(self) -> list[HistoryEntry]:
         if self._store is not None:

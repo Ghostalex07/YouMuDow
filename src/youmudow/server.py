@@ -5,9 +5,11 @@ the same SQLite library and the same event contract as the desktop app, so a
 download started from a phone shows up in the window and vice versa.
 """
 
+import hmac
 import json
 import logging
 import queue
+import secrets
 import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,9 +26,12 @@ from youmudow.domain.validators import (
     SUPPORTED_QUALITIES,
     is_supported_url,
 )
+from youmudow.services.diagnostics_service import redact_config
 from youmudow.services.download_events import DownloadEvent
 from youmudow.services.download_service import DownloadService
 from youmudow.services.library_store import LibraryStore
+
+MAX_BODY_BYTES = 1 << 20  # 1 MiB: the API takes URLs and settings, never files.
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +85,8 @@ class _Handler(BaseHTTPRequestHandler):
         token = self.server.token
         if token is None:
             return True
-        return self.headers.get("Authorization", "") == f"Bearer {token}"
+        supplied = self.headers.get("Authorization", "")
+        return hmac.compare_digest(supplied, f"Bearer {token}")
 
     def _respond(self, status: HTTPStatus, payload: dict[str, object]) -> None:
         body = json.dumps(payload).encode("utf-8")
@@ -96,6 +102,11 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             return None
         if length <= 0:
+            return None
+        if length > MAX_BODY_BYTES:
+            # Drop the connection: the body is left unread, so keeping it alive
+            # would make the next request start mid-payload.
+            self.close_connection = True
             return None
         try:
             parsed = json.loads(self.rfile.read(length).decode("utf-8"))
@@ -315,7 +326,7 @@ class _Handler(BaseHTTPRequestHandler):
             )
             return
         if method == "GET":
-            self._respond(HTTPStatus.OK, {"settings": config.snapshot()})
+            self._respond(HTTPStatus.OK, {"settings": redact_config(config.snapshot())})
             return
         body = self._read_body()
         if body is None:
@@ -431,6 +442,13 @@ def serve(
         logger.error("Refusing to listen on %s without --token", host)
         return 2
 
+    generated_token: str | None = None
+    if token is None:
+        # Even on loopback, a browser page can reach 127.0.0.1 via DNS
+        # rebinding, so always require a token and hand the user a fresh one.
+        generated_token = secrets.token_hex(16)
+        token = generated_token
+
     config = config or AppConfig()
     from youmudow.bootstrap import open_library_store
 
@@ -449,11 +467,14 @@ def serve(
 
     httpd = make_server(host, port, service, token, store=store, config=config)
     logger.info("Listening on http://%s:%s", host, httpd.server_address[1])
+    if generated_token is not None:
+        print(f"Server token: {generated_token}", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         logger.info("Shutting down")
     finally:
+        httpd.shutdown()
         httpd.server_close()
         service.stop()
         if store is not None:

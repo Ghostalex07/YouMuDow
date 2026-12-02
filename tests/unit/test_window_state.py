@@ -26,6 +26,7 @@ def _window(**attrs):
     w._debug_mode = False
     w._debug_var = Mock()
     w._status_bar = Mock()
+    w._status_bar.status = "Ready"
     w._detail_panel_widget = Mock()
     w._results_cards = Mock()
     w._tk_root = Mock()
@@ -55,7 +56,14 @@ def test_a_search_error_clears_the_results_cards():
 def test_idle_snapshot_sets_ready():
     w = _window()
     WindowState(w).apply(_snap(state=AppState.IDLE))
-    w._set_status.assert_called_once()
+    w._set_status.assert_called_once_with("Ready")
+
+
+def test_idle_snapshot_keeps_a_terminal_status_message():
+    w = _window()
+    w._status_bar.status = "Downloaded: song"
+    WindowState(w).apply(_snap(state=AppState.IDLE))
+    w._set_status.assert_not_called()
 
 
 def test_debug_mode_change_updates_the_var_and_visibility():

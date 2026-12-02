@@ -49,6 +49,10 @@ class StatusBar(tk.Frame):
     def set_status(self, message: str) -> None:
         self._status_var.set(message)
 
+    @property
+    def status(self) -> str:
+        return self._status_var.get()
+
     def update_progress_bar(self) -> None:
         try:
             width = self._progress_bar.winfo_width()

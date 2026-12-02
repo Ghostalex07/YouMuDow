@@ -2,6 +2,32 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.31.3] - 2026-12-02
+
+### Security
+
+- The headless server now requires a token even on localhost (generated and
+  printed when none is given), redacts sensitive keys from `GET /api/settings`,
+  caps the request body at 1 MiB and compares tokens in constant time
+
+### Fixed
+
+- Reordering the queue now refreshes the panel immediately
+- A download's "Downloaded / Error" status no longer gets overwritten by
+  "Ready" a moment later
+- Finishing a download that was already removed (cancel/stop race) no longer
+  records a duplicate row
+- Stopping all downloads keeps the cancelled entries visible instead of
+  dropping them
+- Titles containing a " | " separator are no longer corrupted in flat results
+- The JSON history deduplicates against the whole list, not just the last 50
+- Localhost and intranet URLs are accepted again
+
+### Changed
+
+- `Pillow>=10,<14` (up from `<13`), which closes 42 CVEs present in Pillow 12.x
+- Dev dependencies: `pytest` 9.0.3
+
 ## [1.31.2] - 2026-12-01
 
 ### Fixed

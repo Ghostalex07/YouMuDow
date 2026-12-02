@@ -147,14 +147,18 @@ def parse_flat_results(stdout: str) -> list[Video]:
         return videos
     for line in stdout.strip().split("\n"):
         if line and " | " in line:
-            parts = line.split(" | ", 3)
-            if len(parts) >= 4:
+            url, _, rest = line.partition(" | ")
+            # `rest` is "title | uploader | duration", and only the title may
+            # itself contain " | ", so split the fixed fields off the right.
+            parts = rest.rsplit(" | ", 2)
+            if len(parts) == 3:
+                title, uploader, duration = parts
                 videos.append(
                     Video(
-                        title=parts[1].strip(),
-                        url=parts[0].strip(),
-                        uploader=parts[2].strip(),
-                        duration=parse_duration(parts[3]),
+                        title=title.strip(),
+                        url=url.strip(),
+                        uploader=uploader.strip(),
+                        duration=parse_duration(duration),
                     )
                 )
     return videos

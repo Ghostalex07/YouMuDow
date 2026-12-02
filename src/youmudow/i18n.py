@@ -56,5 +56,5 @@ def t(text: str, **values: object) -> str:
         return template
     try:
         return template.format(**values)
-    except (KeyError, IndexError):
+    except (KeyError, IndexError, ValueError):
         return template
