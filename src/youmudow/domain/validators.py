@@ -56,7 +56,9 @@ def is_valid_youtube_url(url: str) -> bool:
 def is_valid_url(url: str) -> bool:
     """Accept any valid http/https URL."""
     url = url.strip()
-    return url.startswith(("http://", "https://")) and "." in url
+    return url.startswith(("http://", "https://")) and (
+        "." in url or "://localhost" in url or "://127.0.0.1" in url or "://[::1]" in url
+    )
 
 
 def is_supported_url(url: str) -> bool:

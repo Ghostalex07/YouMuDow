@@ -23,8 +23,9 @@ def _notify_with_action(title: str, message: str, on_click: Callable[[], None]) 
                 capture_output=True,
                 text=True,
                 check=False,
+                timeout=30,
             )
-        except (OSError, subprocess.SubprocessError) as exc:
+        except (OSError, subprocess.SubprocessError, subprocess.TimeoutExpired) as exc:
             logger.debug("Could not show desktop notification: %s", exc)
             return
         if "default" in (result.stdout or ""):

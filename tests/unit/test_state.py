@@ -403,3 +403,36 @@ class TestAppStateData:
         )
         assert d.state == AppState.IDLE
         assert d.mode == AppMode.NORMAL
+
+
+def test_move_in_queue_notifies_observers():
+    sm = StateManager()
+    a = Video(title="a", url="a")
+    b = Video(title="b", url="b")
+    sm.add_to_queue(a)
+    sm.add_to_queue(b)
+    calls = []
+    sm.on_change(lambda s: calls.append(1))
+    assert sm.move_in_queue(b, 0) is True
+    assert calls
+
+
+def test_finish_download_is_idempotent():
+    sm = StateManager()
+    v = Video(title="v", url="u")
+    v.status = DownloadStatus.DONE
+    sm.start_download(v)
+    sm.finish_download(v)
+    first = len(sm.get_snapshot().completed_downloads)
+    sm.finish_download(v)  # already removed: must not add a second row
+    assert len(sm.get_snapshot().completed_downloads) == first
+
+
+def test_stop_all_keeps_cancelled_rows_visible():
+    sm = StateManager()
+    v = Video(title="v", url="u")
+    sm.start_download(v)
+    sm.stop_all()
+    snap = sm.get_snapshot()
+    assert snap.active_downloads == []
+    assert any(e.url == "u" for e in snap.failed_downloads)

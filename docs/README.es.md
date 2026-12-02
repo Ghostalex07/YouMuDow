@@ -66,7 +66,8 @@ curl -H "Authorization: Bearer SECRETO" \
 
 Rutas: `POST /api/downloads`, `POST /api/downloads/batch`, `GET /api/downloads`,
 `POST /api/queue/pause|resume`, `DELETE /api/queue/{id}`, `GET /api/health` y
-`GET /api/events` (SSE). Solo escucha en localhost salvo que pases `--token`.
+`GET /api/events` (SSE). Siempre exige token: pásalo con `--token` o deja que
+genere uno y lo imprima al arrancar. Escucha solo en localhost por defecto.
 
 ## La terminal
 

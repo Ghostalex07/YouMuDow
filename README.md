@@ -177,8 +177,9 @@ curl -N -H "Authorization: Bearer SECRET" http://127.0.0.1:8765/api/events
 # data: {"event": "QUEUED", "title": "...", "url": "...", "progress": 0.0}
 ```
 
-It listens on `127.0.0.1` by default. Listening beyond localhost requires
-`--token`, otherwise it refuses to start. Ctrl-C cancels the download in
+It listens on `127.0.0.1` by default. A token is always required: pass
+`--token`, or let the server generate one and print it on startup. Listening
+beyond localhost without a token is refused. Ctrl-C cancels the download in
 flight and leaves it queued for the next run.
 
 ## Configuration

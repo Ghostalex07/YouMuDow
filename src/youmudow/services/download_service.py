@@ -426,6 +426,11 @@ class DownloadService:
                 )
         self._queue_thread = None
 
+        persist_thread = self._persist_thread
+        if persist_thread is not None and persist_thread is not threading.current_thread():
+            persist_thread.join(timeout=1.0)
+        self._persist_thread = None
+
     def cancel_video(self, video: Video) -> bool:
         """Cancel a video.
 

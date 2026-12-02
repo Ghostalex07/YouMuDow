@@ -322,3 +322,23 @@ def test_enqueue_assigns_unique_ids_and_delete_targets_the_right_one(server):
     status, _payload = call(base, "DELETE", f"/api/queue/{payload2['id']}")
     assert status == 200
     assert [v.url for v in service.queued_videos()] == ["https://x.test/a"]
+
+
+def test_settings_get_redacts_sensitive_keys(server):
+    base, _service, _store, config, _folder = server
+    config.set("cookies_file", "/secret/cookies.txt")
+    config.set("output_path", "/home/you/music")
+
+    _status, payload = call(base, "GET", "/api/settings")
+
+    assert payload["settings"]["cookies_file"] == "<redacted>"
+    assert payload["settings"]["output_path"] == "<redacted>"
+
+
+def test_oversized_body_is_rejected(server):
+    base, *_rest = server
+    big = json.dumps({"url": "https://x.test/a", "pad": "x" * (2 * 1024 * 1024)}).encode()
+
+    status, _payload = call(base, "POST", "/api/downloads", body=big)
+
+    assert status == 400

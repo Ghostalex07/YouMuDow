@@ -142,7 +142,10 @@ class StateManager:
     def move_in_queue(self, video: Video, new_index: int) -> bool:
         """Reorder a pending entry. Returns whether it moved."""
         with self._lock:
-            return self._queue.move_entry(video, new_index)
+            moved = self._queue.move_entry(video, new_index)
+        if moved:
+            self._notify_change()
+        return moved
 
     def remove_from_queue(self, video: Video) -> None:
         """Remove a video from the queue, or from the finished lists.
@@ -203,9 +206,12 @@ class StateManager:
         """
         with self._lock:
             index = find_video_index(self._active_downloads, video)
-            actual = self._active_downloads.pop(index) if index >= 0 else video
+            if index < 0:
+                # Already removed by a racing cancel/stop: do not double-record.
+                return
+            actual = self._active_downloads.pop(index)
             self._assign_queue_id(actual)
-            if actual.status is DownloadStatus.DONE:
+            if actual.status == DownloadStatus.DONE:
                 self._append_finished(self._completed_downloads, actual)
             else:
                 self._append_finished(self._failed_downloads, actual)
@@ -232,10 +238,16 @@ class StateManager:
         self._notify_change()
 
     def stop_all(self) -> None:
-        """Cancel all active downloads and reset to IDLE."""
+        """Cancel all active downloads and reset to IDLE.
+
+        Keeps the cancelled entries as finished rows (like cancel_download) so
+        the queue panel still shows them instead of silently dropping them.
+        """
         with self._lock:
             for video in list(self._active_downloads):
                 video.status = DownloadStatus.CANCELLED
+                self._assign_queue_id(video)
+                self._append_finished(self._failed_downloads, video)
             self._active_downloads.clear()
             self._state = AppState.IDLE
         self._notify_change()

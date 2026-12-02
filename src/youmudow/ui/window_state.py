@@ -102,7 +102,16 @@ class WindowState:
         else:
             w._is_searching = False
             w._is_downloading = False
-            w._set_status(t("Ready") if snapshot.state is AppState.IDLE else snapshot.state.name)
+            if snapshot.state is AppState.IDLE:
+                # A terminal message set by the download-complete callback must
+                # survive the IDLE flush that arrives right after it; only reset
+                # the status to "Ready" when it still holds a transient value.
+                status_bar = w._status_bar
+                current = status_bar.status if status_bar is not None else ""
+                if not current.startswith(("Downloaded:", "Error:", "Failed:")):
+                    w._set_status(t("Ready"))
+            else:
+                w._set_status(snapshot.state.name)
             if not snapshot.active_downloads and status_bar is not None:
                 status_bar.progress_var.set(0)
                 status_bar.set_progress_color(_c("border"))
