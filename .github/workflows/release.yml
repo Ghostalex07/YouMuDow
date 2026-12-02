@@ -95,36 +95,9 @@ jobs:
           name: YouMuDow-${{ github.ref_name }}-windows
           path: dist/YouMuDow-${{ github.ref_name }}-windows.zip
 
-  build-macos:
-    name: Build macOS
-    needs: [validate]
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
-
-      - name: Package
-        run: python scripts/package.py --version ${{ github.ref_name }}
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: YouMuDow-${{ github.ref_name }}-darwin
-          path: dist/YouMuDow-${{ github.ref_name }}-darwin.zip
-
   release:
     name: GitHub Release
-    needs: [build-linux, build-windows, build-macos]
+    needs: [build-linux, build-windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -169,13 +142,11 @@ jobs:
             |----------|------|--------|
             | Linux | `YouMuDow-${{ github.ref_name }}-linux.zip` | see `SHA256SUMS` |
             | Windows | `YouMuDow-${{ github.ref_name }}-windows.zip` | see `SHA256SUMS` |
-            | macOS | `YouMuDow-${{ github.ref_name }}-darwin.zip` | see `SHA256SUMS` |
 
             **Requirements:** [ffmpeg](https://ffmpeg.org/download.html) and [yt-dlp](https://github.com/yt-dlp/yt-dlp) must be installed separately.
           files: |
             assets/YouMuDow-${{ github.ref_name }}-linux.zip
             assets/YouMuDow-${{ github.ref_name }}-windows.zip
-            assets/YouMuDow-${{ github.ref_name }}-darwin.zip
             assets/SHA256SUMS
           draft: false
           prerelease: false
