@@ -1003,7 +1003,7 @@ class TestMoreCliEdges:
 
 
 def test_main_takes_down_child_processes_even_on_failure(monkeypatch):
-    import youmudow.cli as cli
+    from youmudow import cli
 
     calls = []
     monkeypatch.setattr("youmudow.cli.shutdown_all", lambda: calls.append(1))
@@ -1011,3 +1011,39 @@ def test_main_takes_down_child_processes_even_on_failure(monkeypatch):
 
     assert cli.main(["doctor"]) == 1
     assert calls == [1]
+
+
+def test_retries_outside_the_range_is_rejected_with_an_error():
+    with pytest.raises(SystemExit):
+        _build_parser().parse_args(["download", "https://x.test/a", "--retries", "99"])
+
+
+def test_retries_accepts_the_documented_range():
+    args = _build_parser().parse_args(["download", "https://x.test/a", "--retries", "5"])
+    assert args.retries == 5
+
+
+def test_the_help_shows_examples(capsys):
+    with pytest.raises(SystemExit):
+        _build_parser().parse_args(["--help"])
+    assert "Examples:" in capsys.readouterr().out
+
+
+def test_the_serve_token_help_explains_the_generated_token(capsys):
+    with pytest.raises(SystemExit):
+        _build_parser().parse_args(["serve", "--help"])
+    assert "generated" in capsys.readouterr().out
+
+
+def test_the_queue_help_mentions_running_the_saved_queue(capsys):
+    with pytest.raises(SystemExit):
+        _build_parser().parse_args(["queue", "--help"])
+    assert "run the saved queue" in capsys.readouterr().out
+
+
+def test_subcommands_describe_the_shared_output_flags(capsys):
+    with pytest.raises(SystemExit):
+        _build_parser().parse_args(["search", "--help"])
+    out = capsys.readouterr().out
+    assert "print yt-dlp chatter" in out
+    assert "only print results" in out

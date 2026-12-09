@@ -37,6 +37,16 @@ def _positive_int(value: str) -> int:
     return parsed
 
 
+def _retries_type(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid int value: {value!r}") from None
+    if not 0 <= parsed <= 5:
+        raise argparse.ArgumentTypeError("must be between 0 and 5")
+    return parsed
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser.
 
@@ -48,6 +58,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="youmudow-cli",
         description="YouMuDow command-line downloader and search tool.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Examples:
+  youmudow-cli download https://youtu.be/ID --format mp3
+  youmudow-cli download --from-file urls.txt --preset archive-flac
+  youmudow-cli search "lofi beats" --limit 5 --json
+  youmudow-cli queue add URL... && youmudow-cli queue run
+  youmudow-cli serve --port 8765""",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--config", type=Path, help="use this configuration file")
@@ -59,10 +76,26 @@ def build_parser() -> argparse.ArgumentParser:
     def _output_flags(target: argparse.ArgumentParser) -> None:
         # Duplicated on each subcommand so both `--quiet` and `download --quiet`
         # work; SUPPRESS keeps a root-level value from being overwritten.
-        target.add_argument("-v", "--verbose", action="store_true", default=argparse.SUPPRESS)
-        target.add_argument("-q", "--quiet", action="store_true", default=argparse.SUPPRESS)
         target.add_argument(
-            "--no-color", dest="no_color", action="store_true", default=argparse.SUPPRESS
+            "-v",
+            "--verbose",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help="print yt-dlp chatter (also a global flag)",
+        )
+        target.add_argument(
+            "-q",
+            "--quiet",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help="only print results (also a global flag)",
+        )
+        target.add_argument(
+            "--no-color",
+            dest="no_color",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help="never colour (also a global flag)",
         )
 
     download = subparsers.add_parser("download", help="download a URL or a list of URLs")
@@ -136,7 +169,7 @@ def build_parser() -> argparse.ArgumentParser:
     download.add_argument("--proxy", help="route yt-dlp through this proxy")
     download.add_argument(
         "--retries",
-        type=int,
+        type=_retries_type,
         help="retry a failed download this many times (0-5)",
     )
     download.add_argument(
@@ -200,7 +233,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument(
         "--token",
-        help="bearer token; required when listening beyond localhost",
+        help="bearer token (default: generated and printed at startup)",
     )
     serve.add_argument(
         "--output",
@@ -255,7 +288,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         choices=["list", "add", "run"],
         default="list",
-        help="list the queue (default) or add URLs to it",
+        help="list the queue (default), add URLs, or run the saved queue",
     )
     queue.add_argument("urls", nargs="*", help="URLs to add when using `queue add`")
     queue.set_defaults(func=cli._cmd_queue)
