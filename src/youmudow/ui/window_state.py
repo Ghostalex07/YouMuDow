@@ -51,7 +51,6 @@ class WindowState:
 
     def apply(self, snapshot: AppStateData) -> None:
         w = self._w
-        w._is_downloading = snapshot.state is AppState.DOWNLOADING
         status_bar = w._status_bar
         detail_panel = w._detail_panel_widget
 
@@ -86,7 +85,6 @@ class WindowState:
         elif snapshot.state is AppState.ERROR:
             search_failed = w._is_searching
             w._is_searching = False
-            w._is_downloading = False
             if search_failed:
                 results_cards = w._results_cards
                 if results_cards is not None:
@@ -101,7 +99,6 @@ class WindowState:
                 status_bar.set_progress_color(_c("error"))
         else:
             w._is_searching = False
-            w._is_downloading = False
             if snapshot.state is AppState.IDLE:
                 # A terminal message set by the download-complete callback must
                 # survive the IDLE flush that arrives right after it; only reset

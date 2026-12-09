@@ -6,6 +6,7 @@ import sys
 import threading
 from collections.abc import Callable
 
+from youmudow.adapters.ytdlp_process import run_capture
 from youmudow.domain.exceptions import YtDlpNotFoundError
 
 logger = logging.getLogger(__name__)
@@ -13,13 +14,7 @@ logger = logging.getLogger(__name__)
 
 def get_ytdlp_version() -> str:
     try:
-        result = subprocess.run(
-            ["yt-dlp", "--version"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
+        result = run_capture(["yt-dlp", "--version"], timeout=10)
         return result.stdout.strip() if result.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError) as e:
         logger.debug("Could not determine yt-dlp version: %s", e)
@@ -33,13 +28,7 @@ def update_ytdlp(
     def _do_update() -> None:
         binary_missing = False
         try:
-            result = subprocess.run(
-                ["yt-dlp", "-U"],
-                capture_output=True,
-                text=True,
-                timeout=120,
-                check=False,
-            )
+            result = run_capture(["yt-dlp", "-U"], timeout=120)
             if result.returncode == 0:
                 new_version = get_ytdlp_version()
                 on_success(new_version)
@@ -54,12 +43,9 @@ def update_ytdlp(
             binary_error = str(e)
 
         try:
-            result = subprocess.run(
+            result = run_capture(
                 [sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp"],
-                capture_output=True,
-                text=True,
                 timeout=120,
-                check=False,
             )
             if result.returncode == 0:
                 logger.info("yt-dlp updated via pip after self-update failed: %s", binary_error)

@@ -29,10 +29,18 @@ class WindowSearch:
         self._loaded: list[Video] = []
         self._has_more = False
         self._page_size = 50
+        # Bumped on every new search and on cancel, so a page that arrives
+        # late (the fetch was killed, or a newer search replaced this one)
+        # is dropped instead of repainting the results.
+        self._generation = 0
 
     @property
     def has_more(self) -> bool:
         return self._has_more
+
+    @property
+    def generation(self) -> int:
+        return self._generation
 
     def start(self) -> None:
         w = self._w
@@ -44,6 +52,7 @@ class WindowSearch:
         if not query or w._is_searching:
             return
 
+        self._generation += 1
         w._is_searching = True
         w._set_status(t("Searching..."))
         w._update_button_states()
@@ -74,6 +83,7 @@ class WindowSearch:
 
     def cancel(self) -> None:
         w = self._w
+        self._generation += 1
         w._controller.cancel_search()
         w._is_searching = False
         w._set_status(t("Search cancelled"))
@@ -96,6 +106,7 @@ class WindowSearch:
         w = self._w
         url = self._url
         page_size = self._page_size
+        generation = self._generation
         w._is_searching = True
         w._set_status("Loading more..." if start > 1 else "Fetching playlist...")
         w._update_button_states()
@@ -104,9 +115,14 @@ class WindowSearch:
             return w._controller.search_playlist(url, limit=page_size, start=start)
 
         def done(videos: list[Video]) -> None:
-            self.on_page(start, videos)
+            self.on_page_result(generation, start, videos)
 
         run_in_background(w, do_fetch, done, name="playlist-fetch")
+
+    def on_page_result(self, generation: int, start: int, videos: list[Video]) -> None:
+        if generation != self._generation:
+            return
+        self.on_page(start, videos)
 
     def on_page(self, start: int, videos: list[Video]) -> None:
         if start <= 1:

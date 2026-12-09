@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.31.4] - 2026-12-09
+
+### Fixed
+
+- Closing the app (or the CLI exiting, even on an error) now takes down any
+  `pip` or `yt-dlp` helper process still running, instead of leaving it
+  orphaned in the background
+- Cancelling a playlist fetch kills the `yt-dlp` process and drops a page
+  that arrives after the cancel, instead of letting both carry on
+- Queue persistence is serialized, so a slow flush can no longer overwrite
+  the file with an older snapshot
+- The "downloading" flag is derived from the controller state, so it can no
+  longer be left stuck after an error
+
+### Changed
+
+- CLI: `--retries` rejects values outside 0-5 instead of silently clamping
+  them, `--help` documents the generated server token, `queue run`, the
+  shared output flags, and shows usage examples
+
 ## [1.31.3] - 2026-12-02
 
 ### Security

@@ -1536,3 +1536,52 @@ class TestDispatchOrderPreserved:
         video = service._queue.get()
         service._queue.put_front(video)
         assert [v.url for v in service.queued_videos()] == ["a", "b"]
+
+
+class _BlockingStore:
+    """Holds the first write until the test lets it finish."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.calls = 0
+        self.in_first = threading.Event()
+        self.release = threading.Event()
+        self.writes: list[list[str]] = []
+
+    def replace_queue(self, rows: list[str]) -> None:
+        with self._lock:
+            self.calls += 1
+            call = self.calls
+        if call == 1:
+            self.in_first.set()
+            self.release.wait(2)
+        with self._lock:
+            self.writes.append(list(rows))
+
+
+def test_a_flush_racing_a_write_keeps_the_newest_snapshot():
+    store = _BlockingStore()
+    service = DownloadService(adapter=Mock(), library_store=store)
+    service._queue.add(Video(title="a", url="a"))
+    with service._persist_lock:
+        service._persist_dirty = True
+
+    first = threading.Thread(target=service.flush_queue)
+    first.start()
+    assert store.in_first.wait(2)
+
+    # The queue changes while the first write is still on disk: a second
+    # flush must wait for it and then write the newer snapshot, never the
+    # other way round (which would lose the new entry).
+    service._queue.add(Video(title="b", url="b"))
+    with service._persist_lock:
+        service._persist_dirty = True
+    second = threading.Thread(target=service.flush_queue)
+    second.start()
+    time.sleep(0.05)
+    store.release.set()
+
+    first.join(5)
+    second.join(5)
+
+    assert len(store.writes[-1]) == 2

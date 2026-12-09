@@ -90,7 +90,7 @@ class TestClearYtdlpCache:
 
         result = Mock()
         result.returncode = 0
-        with patch("subprocess.run", return_value=result) as run:
+        with patch("youmudow.services.environment_service.run_capture", return_value=result) as run:
             assert clear_ytdlp_cache() is True
             assert run.call_args[0][0] == ["yt-dlp", "--rm-cache-dir"]
 
@@ -99,13 +99,15 @@ class TestClearYtdlpCache:
 
         result = Mock()
         result.returncode = 1
-        with patch("subprocess.run", return_value=result):
+        with patch("youmudow.services.environment_service.run_capture", return_value=result):
             assert clear_ytdlp_cache() is False
 
     def test_error_returns_false(self):
         from youmudow.services.environment_service import clear_ytdlp_cache
 
-        with patch("subprocess.run", side_effect=OSError("boom")):
+        with patch(
+            "youmudow.services.environment_service.run_capture", side_effect=OSError("boom")
+        ):
             assert clear_ytdlp_cache() is False
 
 
@@ -117,7 +119,7 @@ class TestInstallEjsScripts:
         result.returncode = 0
         on_success = Mock()
         on_error = Mock()
-        with patch("subprocess.run", return_value=result):
+        with patch("youmudow.services.environment_service.run_capture", return_value=result):
             install_ejs_scripts(on_success, on_error)
             deadline = time.time() + 3
             while on_success.call_count == 0 and time.time() < deadline:
@@ -133,7 +135,7 @@ class TestInstallEjsScripts:
         result.stderr = "pip failed"
         on_success = Mock()
         on_error = Mock()
-        with patch("subprocess.run", return_value=result):
+        with patch("youmudow.services.environment_service.run_capture", return_value=result):
             install_ejs_scripts(on_success, on_error)
             deadline = time.time() + 3
             while on_error.call_count == 0 and time.time() < deadline:
@@ -147,7 +149,9 @@ class TestInstallEjsScripts:
 
         on_success = Mock()
         on_error = Mock()
-        with patch("subprocess.run", side_effect=OSError("boom")):
+        with patch(
+            "youmudow.services.environment_service.run_capture", side_effect=OSError("boom")
+        ):
             install_ejs_scripts(on_success, on_error)
             deadline = time.time() + 3
             while on_error.call_count == 0 and time.time() < deadline:
@@ -165,7 +169,7 @@ class TestRepairYoutubeEnvironment:
         on_success = Mock()
         on_error = Mock()
         with (
-            patch("subprocess.run", return_value=result),
+            patch("youmudow.services.environment_service.run_capture", return_value=result),
             patch("youmudow.services.environment_service.clear_ytdlp_cache", return_value=True),
         ):
             repair_youtube_environment(on_success, on_error)
@@ -184,7 +188,7 @@ class TestRepairYoutubeEnvironment:
         result.stderr = "nope"
         on_success = Mock()
         on_error = Mock()
-        with patch("subprocess.run", return_value=result):
+        with patch("youmudow.services.environment_service.run_capture", return_value=result):
             repair_youtube_environment(on_success, on_error)
             deadline = time.time() + 3
             while on_error.call_count == 0 and time.time() < deadline:

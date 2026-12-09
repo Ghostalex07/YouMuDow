@@ -20,6 +20,8 @@ import sys
 import threading
 from collections.abc import Callable
 
+from youmudow.adapters.ytdlp_process import run_capture
+
 logger = logging.getLogger(__name__)
 
 # Ordered by preference, as ``(binary on PATH, yt-dlp runtime name)`` pairs.
@@ -70,13 +72,7 @@ def clear_ytdlp_cache() -> bool:
     the cache forces yt-dlp to fetch the current player on the next run.
     """
     try:
-        result = subprocess.run(
-            ["yt-dlp", "--rm-cache-dir"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
+        result = run_capture(["yt-dlp", "--rm-cache-dir"], timeout=30)
         return result.returncode == 0
     except (OSError, subprocess.SubprocessError):
         logger.debug("Could not clear yt-dlp cache", exc_info=True)
@@ -94,12 +90,9 @@ def install_ejs_scripts(
 
     def _do() -> None:
         try:
-            result = subprocess.run(
+            result = run_capture(
                 [sys.executable, "-m", "pip", "install", "--upgrade", _PIP_TARGET],
-                capture_output=True,
-                text=True,
                 timeout=300,
-                check=False,
             )
             if result.returncode == 0:
                 on_success(f"{_PIP_TARGET} updated (EJS scripts included)")
@@ -126,12 +119,9 @@ def repair_youtube_environment(
     def _do() -> None:
         cleared = clear_ytdlp_cache()
         try:
-            result = subprocess.run(
+            result = run_capture(
                 [sys.executable, "-m", "pip", "install", "--upgrade", _PIP_TARGET],
-                capture_output=True,
-                text=True,
                 timeout=300,
-                check=False,
             )
         except (OSError, subprocess.SubprocessError) as e:
             logger.warning("yt-dlp repair failed: %s", e)

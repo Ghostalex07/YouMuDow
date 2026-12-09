@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from youmudow import __version__
 from youmudow.app.events import EventBus, EventType, get_event_bus
-from youmudow.app.state import AppStateData
+from youmudow.app.state import AppState, AppStateData
 from youmudow.domain.enums import DownloadStatus
 from youmudow.domain.models import Video
 from youmudow.domain.power import poweroff_command
@@ -119,7 +119,6 @@ class MainWindow(MainWindowProtocol):
         self._is_searching = False
         self._guide_panel: GuidePanel | None = None
         self._guide_tab: tk.Frame | None = None
-        self._is_downloading = False
         self._debug_mode = debug_mode
         self._debug_panel_visible = False
         self._event_bus: EventBus | None = None
@@ -648,12 +647,20 @@ class MainWindow(MainWindowProtocol):
     def _on_search(self) -> None:
         self._search.start()
 
+    @property
+    def _is_downloading(self) -> bool:
+        """Whether a download is running, derived from the controller state.
+
+        A separate flag could be left true by an early return or a failed
+        start and would then disable the Start button forever.
+        """
+        return self._controller.state.state is AppState.DOWNLOADING
+
     def _handle_url_input(self, url: str) -> None:
         self._search.handle_url(url)
 
     def _on_cancel_download(self) -> None:
         self._controller.stop_downloads()
-        self._is_downloading = False
         self._set_status(t("Downloads stopped"))
         self._update_button_states()
 
@@ -799,7 +806,6 @@ class MainWindow(MainWindowProtocol):
             opts = detail_panel.get_current_options()
             if opts is None:
                 return
-            self._is_downloading = True
             self._update_button_states()
             for video in selected:
                 video.options = copy.copy(opts)
@@ -818,7 +824,6 @@ class MainWindow(MainWindowProtocol):
         if self._blocked_by_disk_space(detail_panel):
             return
 
-        self._is_downloading = True
         self._update_button_states()
         detail_panel.apply_options_to_video(target_video)
         self._controller.enqueue(target_video)
@@ -833,7 +838,6 @@ class MainWindow(MainWindowProtocol):
     def _on_start_queue(self) -> None:
         if self._is_downloading:
             return
-        self._is_downloading = True
         self._update_button_states()
         self._controller.start_downloads()
         self._set_status(t("Starting downloads..."))

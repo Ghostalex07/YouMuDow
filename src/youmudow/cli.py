@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from youmudow import __version__
+from youmudow.adapters.ytdlp_process import shutdown_all
 from youmudow.app.config import AppConfig
 from youmudow.cli_parser import _PRESET_ALIASES, CommandFunc
 from youmudow.cli_parser import build_parser as _build_parser
@@ -846,7 +847,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     config = AppConfig(path=args.config) if args.config else AppConfig()
     func: CommandFunc = args.func
-    return func(args, config)
+    try:
+        return func(args, config)
+    finally:
+        # pip/yt-dlp helpers started by doctor/update/download must not outlive
+        # the command that launched them.
+        shutdown_all()
 
 
 if __name__ == "__main__":

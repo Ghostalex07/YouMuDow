@@ -488,7 +488,7 @@ class TestSearchErrorHandling:
         mock_result.stdout = ""
         mock_result.stderr = "ERROR: SSL certificate failed"
 
-        with patch("subprocess.run", return_value=mock_result):
+        with patch("youmudow.adapters.ytdlp_adapter.run_capture", return_value=mock_result):
             results = adapter.search("test query")
 
         assert results == []
@@ -506,7 +506,7 @@ class TestSearchErrorHandling:
         mock_result.stdout = ""
         mock_result.stderr = "ERROR: Video unavailable"
 
-        with patch("subprocess.run", return_value=mock_result):
+        with patch("youmudow.adapters.ytdlp_adapter.run_capture", return_value=mock_result):
             result = adapter.get_metadata("https://youtube.com/watch?v=test")
 
         assert result is None
@@ -525,7 +525,7 @@ class TestSearch:
             "https://a.com | Song A | Artist A | 3:45\nhttps://b.com | Song B | Artist B | 90\n"
         )
         mock_result.stderr = ""
-        with patch("subprocess.run", return_value=mock_result):
+        with patch("youmudow.adapters.ytdlp_adapter.run_capture", return_value=mock_result):
             results = adapter.search("query")
         assert len(results) == 2
         assert results[0].title == "Song A"
@@ -537,7 +537,7 @@ class TestSearch:
         mock_result.returncode = 0
         mock_result.stdout = "no pipes here\nurl | Title | OnlyThree\n"
         mock_result.stderr = ""
-        with patch("subprocess.run", return_value=mock_result):
+        with patch("youmudow.adapters.ytdlp_adapter.run_capture", return_value=mock_result):
             results = adapter.search("query")
         assert results == []
 
@@ -545,7 +545,7 @@ class TestSearch:
         logs = []
         adapter.set_log_callback(logs.append)
         with patch(
-            "subprocess.run",
+            "youmudow.adapters.ytdlp_adapter.run_capture",
             side_effect=subprocess.TimeoutExpired("yt-dlp", 30),
         ):
             results = adapter.search("query")
@@ -553,7 +553,7 @@ class TestSearch:
         assert any("error" in log.lower() or "timeout" in log.lower() for log in logs)
 
     def test_binary_missing_returns_empty(self, adapter):
-        with patch("subprocess.run", side_effect=FileNotFoundError):
+        with patch("youmudow.adapters.ytdlp_adapter.run_capture", side_effect=FileNotFoundError):
             results = adapter.search("query")
         assert results == []
 
@@ -568,7 +568,7 @@ class TestGetMetadata:
             '{"title": "Song", "uploader": "Artist", "duration": 120, "thumbnail": "th"}'
         )
         mock_result.stderr = ""
-        with patch("subprocess.run", return_value=mock_result):
+        with patch("youmudow.adapters.ytdlp_adapter.run_capture", return_value=mock_result):
             video = adapter.get_metadata("https://youtube.com/watch?v=test")
         assert video is not None
         assert video.title == "Song"
@@ -581,7 +581,7 @@ class TestGetMetadata:
         mock_result.returncode = 0
         mock_result.stdout = ""
         mock_result.stderr = ""
-        with patch("subprocess.run", return_value=mock_result):
+        with patch("youmudow.adapters.ytdlp_adapter.run_capture", return_value=mock_result):
             assert adapter.get_metadata("https://youtube.com/watch?v=test") is None
 
     def test_invalid_json_returns_none(self, adapter):
@@ -589,12 +589,12 @@ class TestGetMetadata:
         mock_result.returncode = 0
         mock_result.stdout = "not json"
         mock_result.stderr = ""
-        with patch("subprocess.run", return_value=mock_result):
+        with patch("youmudow.adapters.ytdlp_adapter.run_capture", return_value=mock_result):
             assert adapter.get_metadata("https://youtube.com/watch?v=test") is None
 
     def test_timeout_returns_none(self, adapter):
         with patch(
-            "subprocess.run",
+            "youmudow.adapters.ytdlp_adapter.run_capture",
             side_effect=subprocess.TimeoutExpired("yt-dlp", 60),
         ):
             assert adapter.get_metadata("https://youtube.com/watch?v=test") is None
@@ -615,7 +615,7 @@ class TestGetPlaylistVideos:
     def test_parses_and_truncates(self, adapter):
         logs = []
         adapter.set_log_callback(logs.append)
-        with patch("subprocess.run", return_value=self._result(8)):
+        with patch("youmudow.adapters.ytdlp_adapter.run_capture", return_value=self._result(8)):
             videos = adapter.get_playlist_videos("https://youtube.com/playlist?list=abc", limit=3)
         assert len(videos) == 3
         assert any("truncated" in log.lower() for log in logs)
@@ -625,11 +625,11 @@ class TestGetPlaylistVideos:
         mock_result.returncode = 0
         mock_result.stdout = ""
         mock_result.stderr = ""
-        with patch("subprocess.run", return_value=mock_result):
+        with patch("youmudow.adapters.ytdlp_adapter.run_capture", return_value=mock_result):
             assert adapter.get_playlist_videos("https://youtube.com/playlist?list=abc") == []
 
     def test_error_returns_empty(self, adapter):
-        with patch("subprocess.run", side_effect=FileNotFoundError):
+        with patch("youmudow.adapters.ytdlp_adapter.run_capture", side_effect=FileNotFoundError):
             assert adapter.get_playlist_videos("https://youtube.com/playlist?list=abc") == []
 
     def test_playlist_end_limits_subprocess_extraction(self, adapter):
@@ -643,14 +643,14 @@ class TestGetPlaylistVideos:
             cmd_args["args"] = args
             return mock_result
 
-        with patch("subprocess.run", side_effect=fake_run):
+        with patch("youmudow.adapters.ytdlp_adapter.run_capture", side_effect=fake_run):
             adapter.get_playlist_videos("https://youtube.com/playlist?list=abc", limit=3)
         assert "--playlist-end" in cmd_args["args"]
         assert "3" in cmd_args["args"]
 
     @pytest.mark.parametrize("limit", [0, -5])
     def test_non_positive_limit_skips_subprocess(self, adapter, limit):
-        with patch("subprocess.run") as run:
+        with patch("youmudow.adapters.ytdlp_adapter.run_capture") as run:
             videos = adapter.get_playlist_videos(
                 "https://youtube.com/playlist?list=abc", limit=limit
             )
@@ -688,7 +688,7 @@ class TestPlaylistUrlNormalization:
             cmd_args["args"] = args
             return mock_result
 
-        with patch("subprocess.run", side_effect=fake_run):
+        with patch("youmudow.adapters.ytdlp_adapter.run_capture", side_effect=fake_run):
             adapter.get_playlist_videos("https://soundcloud.com/user/sets/album-x")
         assert "https://soundcloud.com/user/sets/album-x" in cmd_args["args"]
 
@@ -703,7 +703,7 @@ class TestPlaylistUrlNormalization:
             cmd_args["args"] = args
             return mock_result
 
-        with patch("subprocess.run", side_effect=fake_run):
+        with patch("youmudow.adapters.ytdlp_adapter.run_capture", side_effect=fake_run):
             adapter.get_playlist_videos("https://youtube.com/watch?v=x&list=PL9")
         assert "https://www.youtube.com/playlist?list=PL9" in cmd_args["args"]
 
@@ -716,7 +716,7 @@ class TestMetadataRobustness:
         mock_result.returncode = 0
         mock_result.stdout = stdout
         mock_result.stderr = ""
-        with patch("subprocess.run", return_value=mock_result):
+        with patch("youmudow.adapters.ytdlp_adapter.run_capture", return_value=mock_result):
             return adapter.get_metadata("https://youtube.com/watch?v=test")
 
     def test_log_prefix_before_json(self, adapter):
@@ -1634,7 +1634,7 @@ def test_playlist_start_offset_is_forwarded(adapter):
         cmd_args["args"] = args
         return mock_result
 
-    with patch("subprocess.run", side_effect=fake_run):
+    with patch("youmudow.adapters.ytdlp_adapter.run_capture", side_effect=fake_run):
         adapter.get_playlist_videos("https://youtube.com/playlist?list=abc", limit=3, start=4)
 
     assert cmd_args["args"][cmd_args["args"].index("--playlist-start") + 1] == "4"
@@ -1658,3 +1658,14 @@ def test_retry_override_disables_the_adapter_retry_loop(adapter, tmp_path, sampl
         adapter.download(sample_video, tmp_path)
 
     assert len(calls) == 1
+
+
+def test_get_playlist_videos_forwards_the_cancel_event():
+    adapter = YtdlpAdapter(YtdlpConfig())
+    event = threading.Event()
+
+    with patch("youmudow.adapters.ytdlp_adapter.run_capture") as run:
+        run.return_value = Mock(returncode=0, stdout="", stderr="")
+        adapter.get_playlist_videos("https://yew.test/playlist?list=abc", cancel_event=event)
+
+    assert run.call_args.kwargs["cancel_event"] is event

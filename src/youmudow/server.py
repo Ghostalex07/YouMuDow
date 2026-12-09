@@ -32,6 +32,8 @@ from youmudow.services.download_service import DownloadService
 from youmudow.services.library_store import LibraryStore
 
 MAX_BODY_BYTES = 1 << 20  # 1 MiB: the API takes URLs and settings, never files.
+DRAIN_LIMIT = 8 << 20  # how much of an oversized body is read before closing
+DRAIN_TIMEOUT = 2.0
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +98,23 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _drain(self, length: int) -> None:
+        """Discard up to ``DRAIN_LIMIT`` bytes of an oversized body.
+
+        The client may still be writing; closing the socket now would surface
+        as a broken pipe instead of the 400 explaining what went wrong.
+        """
+        remaining = min(length, DRAIN_LIMIT)
+        try:
+            self.connection.settimeout(DRAIN_TIMEOUT)
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 64 * 1024))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass
+
     def _read_body(self) -> dict[str, object] | None:
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -104,8 +123,9 @@ class _Handler(BaseHTTPRequestHandler):
         if length <= 0:
             return None
         if length > MAX_BODY_BYTES:
-            # Drop the connection: the body is left unread, so keeping it alive
-            # would make the next request start mid-payload.
+            # Reject, but drain a bounded slice first: closing with the body
+            # unread resets the client's connection before it can read the 400.
+            self._drain(length)
             self.close_connection = True
             return None
         try:

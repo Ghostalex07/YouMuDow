@@ -10,7 +10,7 @@ class TestGetYtdlpVersion:
         result = Mock()
         result.returncode = 0
         result.stdout = "2026.3.17\n"
-        with patch("subprocess.run", return_value=result):
+        with patch("youmudow.services.updater_service.run_capture", return_value=result):
             assert get_ytdlp_version() == "2026.3.17"
 
     def test_returns_empty_when_nonzero(self):
@@ -19,13 +19,13 @@ class TestGetYtdlpVersion:
         result = Mock()
         result.returncode = 1
         result.stdout = ""
-        with patch("subprocess.run", return_value=result):
+        with patch("youmudow.services.updater_service.run_capture", return_value=result):
             assert get_ytdlp_version() == ""
 
     def test_returns_empty_on_error(self):
         from youmudow.services.updater_service import get_ytdlp_version
 
-        with patch("subprocess.run", side_effect=OSError("missing")):
+        with patch("youmudow.services.updater_service.run_capture", side_effect=OSError("missing")):
             assert get_ytdlp_version() == ""
 
 
@@ -38,7 +38,7 @@ class TestUpdateYtdlp:
         on_success = Mock()
         on_error = Mock()
         with (
-            patch("subprocess.run", return_value=result),
+            patch("youmudow.services.updater_service.run_capture", return_value=result),
             patch("youmudow.services.updater_service.get_ytdlp_version", return_value="2026.4.1"),
         ):
             update_ytdlp(on_success, on_error)
@@ -55,7 +55,9 @@ class TestUpdateYtdlp:
 
         on_success = Mock()
         on_error = Mock()
-        with patch("subprocess.run", side_effect=FileNotFoundError("yt-dlp")):
+        with patch(
+            "youmudow.services.updater_service.run_capture", side_effect=FileNotFoundError("yt-dlp")
+        ):
             update_ytdlp(on_success, on_error)
             import time
 
@@ -74,7 +76,10 @@ class TestUpdateYtdlp:
         on_success = Mock()
         on_error = Mock()
         with (
-            patch("subprocess.run", side_effect=[FileNotFoundError("yt-dlp"), pip_result]),
+            patch(
+                "youmudow.services.updater_service.run_capture",
+                side_effect=[FileNotFoundError("yt-dlp"), pip_result],
+            ),
             patch("youmudow.services.updater_service.get_ytdlp_version", return_value="2026.4.1"),
         ):
             update_ytdlp(on_success, on_error)
@@ -92,7 +97,7 @@ class TestUpdateYtdlp:
         on_success = Mock()
         on_error = Mock()
         with patch(
-            "subprocess.run",
+            "youmudow.services.updater_service.run_capture",
             side_effect=[FileNotFoundError("yt-dlp"), FileNotFoundError("no pip either")],
         ):
             update_ytdlp(on_success, on_error)
@@ -120,7 +125,9 @@ class TestUpdateYtdlp:
         pip_result.stderr = "no matching distribution"
         on_success = Mock()
         on_error = Mock()
-        with patch("subprocess.run", side_effect=[binary_result, pip_result]):
+        with patch(
+            "youmudow.services.updater_service.run_capture", side_effect=[binary_result, pip_result]
+        ):
             update_ytdlp(on_success, on_error)
             import time
 
@@ -144,7 +151,10 @@ class TestUpdateYtdlp:
         on_success = Mock()
         on_error = Mock()
         with (
-            patch("subprocess.run", side_effect=[fail_result, pip_result]),
+            patch(
+                "youmudow.services.updater_service.run_capture",
+                side_effect=[fail_result, pip_result],
+            ),
             patch("youmudow.services.updater_service.get_ytdlp_version", return_value="2026.4.1"),
         ):
             update_ytdlp(on_success, on_error)

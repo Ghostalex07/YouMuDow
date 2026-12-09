@@ -74,7 +74,7 @@ class TestSearchService:
         mock_adapter.get_playlist_videos.return_value = expected
         assert search_service.get_playlist("https://example.com/playlist", limit=3) == expected
         mock_adapter.get_playlist_videos.assert_called_once_with(
-            "https://example.com/playlist", 3, 1
+            "https://example.com/playlist", 3, 1, None
         )
 
     def test_set_log_callback_forwarded_to_adapter(self, search_service, mock_adapter):
@@ -126,4 +126,4 @@ def test_get_playlist_forwards_the_start_offset():
     adapter.get_playlist_videos.return_value = []
     service = SearchService(adapter=adapter)
     service.get_playlist("https://x.test/list", 3, 4)
-    adapter.get_playlist_videos.assert_called_once_with("https://x.test/list", 3, 4)
+    adapter.get_playlist_videos.assert_called_once_with("https://x.test/list", 3, 4, None)
