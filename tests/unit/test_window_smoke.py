@@ -143,21 +143,22 @@ class TestMainWindowFlows:
         assert window._selected_video is video
         assert window._results_cards.get_selected_videos() or True
 
-    def test_on_download_complete_keeps_downloading_until_snapshot_says_otherwise(
-        self, main_window
-    ):
+    def test_is_downloading_follows_the_controller_state(self, main_window):
         from youmudow.app.state import AppState
 
         window, controller = main_window
-        callback = controller.on_download_complete.call_args.args[0]
-        video = Video(title="Downloaded Title", url="https://example.com/dl")
-        window._is_downloading = True
-        callback(video)
-        window._root.update()
+        controller.state.state = AppState.DOWNLOADING
         assert window._is_downloading is True
 
-        window._update_from_snapshot(_snapshot(AppState.IDLE))
+        controller.state.state = AppState.IDLE
         assert window._is_downloading is False
+
+    def test_is_downloading_cannot_be_left_stuck_by_assignment(self, main_window):
+        import pytest
+
+        window, _ = main_window
+        with pytest.raises(AttributeError):
+            window._is_downloading = True
 
     def test_snapshot_update_failures_are_logged(self, main_window, caplog):
         from youmudow.app.state import AppState
