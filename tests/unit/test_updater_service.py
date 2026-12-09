@@ -55,7 +55,9 @@ class TestUpdateYtdlp:
 
         on_success = Mock()
         on_error = Mock()
-        with patch("youmudow.services.updater_service.run_capture", side_effect=FileNotFoundError("yt-dlp")):
+        with patch(
+            "youmudow.services.updater_service.run_capture", side_effect=FileNotFoundError("yt-dlp")
+        ):
             update_ytdlp(on_success, on_error)
             import time
 
@@ -74,7 +76,10 @@ class TestUpdateYtdlp:
         on_success = Mock()
         on_error = Mock()
         with (
-            patch("youmudow.services.updater_service.run_capture", side_effect=[FileNotFoundError("yt-dlp"), pip_result]),
+            patch(
+                "youmudow.services.updater_service.run_capture",
+                side_effect=[FileNotFoundError("yt-dlp"), pip_result],
+            ),
             patch("youmudow.services.updater_service.get_ytdlp_version", return_value="2026.4.1"),
         ):
             update_ytdlp(on_success, on_error)
@@ -120,7 +125,9 @@ class TestUpdateYtdlp:
         pip_result.stderr = "no matching distribution"
         on_success = Mock()
         on_error = Mock()
-        with patch("youmudow.services.updater_service.run_capture", side_effect=[binary_result, pip_result]):
+        with patch(
+            "youmudow.services.updater_service.run_capture", side_effect=[binary_result, pip_result]
+        ):
             update_ytdlp(on_success, on_error)
             import time
 
@@ -144,7 +151,10 @@ class TestUpdateYtdlp:
         on_success = Mock()
         on_error = Mock()
         with (
-            patch("youmudow.services.updater_service.run_capture", side_effect=[fail_result, pip_result]),
+            patch(
+                "youmudow.services.updater_service.run_capture",
+                side_effect=[fail_result, pip_result],
+            ),
             patch("youmudow.services.updater_service.get_ytdlp_version", return_value="2026.4.1"),
         ):
             update_ytdlp(on_success, on_error)
