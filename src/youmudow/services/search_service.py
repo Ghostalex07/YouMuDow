@@ -3,6 +3,7 @@
 Handles video search operations using yt-dlp adapter.
 """
 
+import threading
 from typing import Protocol
 
 from youmudow.adapters.ytdlp_adapter import YtdlpAdapter
@@ -17,7 +18,13 @@ class YtdlpAdapterProtocol(Protocol):
 
     def get_metadata(self, url: str) -> Video | None: ...
 
-    def get_playlist_videos(self, url: str, limit: int = 50, start: int = 1) -> list[Video]: ...
+    def get_playlist_videos(
+        self,
+        url: str,
+        limit: int = 50,
+        start: int = 1,
+        cancel_event: threading.Event | None = None,
+    ) -> list[Video]: ...
 
     def get_formats(self, url: str, video: Video | None = None) -> list[FormatInfo]: ...
 
@@ -43,5 +50,11 @@ class SearchService:
     def get_formats(self, url: str, video: Video | None = None) -> list[FormatInfo]:
         return self._adapter.get_formats(url, video)
 
-    def get_playlist(self, url: str, limit: int = 50, start: int = 1) -> list[Video]:
-        return self._adapter.get_playlist_videos(url, limit, start)
+    def get_playlist(
+        self,
+        url: str,
+        limit: int = 50,
+        start: int = 1,
+        cancel_event: threading.Event | None = None,
+    ) -> list[Video]:
+        return self._adapter.get_playlist_videos(url, limit, start, cancel_event)

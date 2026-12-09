@@ -94,6 +94,7 @@ class AppController:
         self._url_search_thread: threading.Thread | None = None
         self._search_epoch = 0
         self._search_epoch_lock = threading.Lock()
+        self._search_cancel: threading.Event | None = None
         self._download_complete_callback: DownloadCompleteCallback | None = None
         self._search_complete_callback: SearchCompleteCallback | None = None
         self._formats_ready_callback: FormatsReadyCallback | None = None
@@ -248,9 +249,19 @@ class AppController:
     def cancel_search(self) -> None:
         with self._search_epoch_lock:
             self._search_epoch += 1
+            event = self._search_cancel
+        if event is not None:
+            # A playlist fetch may be blocked inside yt-dlp: stop the process.
+            event.set()
         self._state_manager.set_state(AppState.IDLE)
 
-    def search_playlist(self, url: str, limit: int | None = None, start: int = 1) -> list[Video]:
+    def search_playlist(
+        self,
+        url: str,
+        limit: int | None = None,
+        start: int = 1,
+        cancel_event: threading.Event | None = None,
+    ) -> list[Video]:
         if not url:
             return []
 
@@ -259,10 +270,14 @@ class AppController:
             # a raw config.get() would hand straight to yt-dlp.
             limit = self._config.playlist_limit if self._config else 50
 
+        with self._search_epoch_lock:
+            event = cancel_event or threading.Event()
+            self._search_cancel = event
+
         self._state_manager.set_state(AppState.SEARCHING)
 
         try:
-            videos = self._search_service.get_playlist(url, limit, start)
+            videos = self._search_service.get_playlist(url, limit, start, cancel_event=event)
             for video in videos:
                 self._apply_thumbnail(video)
             self._state_manager.set_search_results(videos)

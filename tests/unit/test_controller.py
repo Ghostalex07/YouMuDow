@@ -1,9 +1,10 @@
 """Tests for AppController."""
 
 import copy
+import threading
 import time
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 import pytest
 
@@ -531,7 +532,7 @@ def test_search_playlist_uses_the_configured_limit():
 
     controller.search_playlist("https://youtube.com/@x")
 
-    search.get_playlist.assert_called_once_with("https://youtube.com/@x", 120, 1)
+    search.get_playlist.assert_called_once_with("https://youtube.com/@x", 120, 1, cancel_event=ANY)
 
 
 def _wait_until(predicate, timeout=3.0):
@@ -589,7 +590,7 @@ def test_search_playlist_reads_the_clamping_property():
 
     controller.search_playlist("https://youtube.com/@x")
 
-    search.get_playlist.assert_called_once_with("https://youtube.com/@x", 500, 1)
+    search.get_playlist.assert_called_once_with("https://youtube.com/@x", 500, 1, cancel_event=ANY)
 
 
 def test_controller_uses_the_configured_retry_count():
@@ -738,3 +739,42 @@ def test_close_takes_down_remaining_child_processes(monkeypatch):
     controller.close()
 
     assert calls == [1]
+
+
+def _bare_controller(fake_playlist):
+    service = Mock()
+    service.get_playlist.side_effect = fake_playlist
+    controller = AppController(
+        search_service=service,
+        download_service=Mock(),
+        thumbnail_service=Mock(),
+        state_manager=Mock(),
+    )
+    return controller, service
+
+
+def test_search_playlist_passes_a_cancel_event():
+    controller, service = _bare_controller(lambda url, limit, start, cancel_event=None: [])
+
+    controller.search_playlist("https://x.test/list", limit=5, start=1)
+
+    assert isinstance(service.get_playlist.call_args.kwargs["cancel_event"], threading.Event)
+
+
+def test_cancel_search_kills_the_playlist_fetch_in_flight():
+    started = threading.Event()
+
+    def fake(url, limit, start, cancel_event=None):
+        started.set()
+        cancel_event.wait(5)
+        return []
+
+    controller, _service = _bare_controller(fake)
+    thread = threading.Thread(target=controller.search_playlist, args=("https://x.test/list", 5, 1))
+    thread.start()
+    assert started.wait(2)
+
+    controller.cancel_search()
+    thread.join(2)
+
+    assert not thread.is_alive()

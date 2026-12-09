@@ -240,7 +240,13 @@ class YtdlpAdapter:
 
         return []
 
-    def get_playlist_videos(self, url: str, limit: int = 50, start: int = 1) -> list[Video]:
+    def get_playlist_videos(
+        self,
+        url: str,
+        limit: int = 50,
+        start: int = 1,
+        cancel_event: threading.Event | None = None,
+    ) -> list[Video]:
         """Fetch up to ``limit`` videos from a playlist.
 
         Non-YouTube URLs (SoundCloud sets, Bandcamp albums, ...) are passed
@@ -265,7 +271,7 @@ class YtdlpAdapter:
         self._log(f"[PLAYLIST] Fetching: {url}")
 
         try:
-            result = run_capture(args, timeout=120)
+            result = run_capture(args, timeout=120, cancel_event=cancel_event)
 
             videos = parse_flat_results(result.stdout)
 
