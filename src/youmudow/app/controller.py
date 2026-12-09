@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
+from youmudow.adapters.ytdlp_process import shutdown_all
 from youmudow.app.events import emit_log
 from youmudow.app.state import AppState, StateManager
 from youmudow.domain.enums import DownloadStatus
@@ -479,9 +480,10 @@ class AppController:
         self._state_manager.stop_all()
 
     def close(self) -> None:
-        """Release the library store so SQLite checkpoints its WAL cleanly."""
+        """Release the library store and take down any child process left."""
         if self._library_store is not None:
             self._library_store.close()
+        shutdown_all()
 
     def download_now(self, video: Video, path: Path | None = None) -> Video:
         self._state_manager.start_download(video)

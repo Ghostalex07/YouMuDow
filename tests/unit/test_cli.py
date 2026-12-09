@@ -1000,3 +1000,14 @@ class TestMoreCliEdges:
         assert cli.main(["--config", str(config), "settings", "--set", "nope=1"]) == 1
 
         assert "unknown setting" in capsys.readouterr().err
+
+
+def test_main_takes_down_child_processes_even_on_failure(monkeypatch):
+    import youmudow.cli as cli
+
+    calls = []
+    monkeypatch.setattr("youmudow.cli.shutdown_all", lambda: calls.append(1))
+    monkeypatch.setattr("youmudow.cli._cmd_doctor", lambda args, config: 1)
+
+    assert cli.main(["doctor"]) == 1
+    assert calls == [1]

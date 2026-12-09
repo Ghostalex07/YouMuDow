@@ -723,3 +723,18 @@ def test_reset_preserves_the_library_store(tmp_path):
     controller.reset()
     assert controller._download_service._library_store is store
     store.close()
+
+
+def test_close_takes_down_remaining_child_processes(monkeypatch):
+    controller = AppController(
+        search_service=Mock(),
+        download_service=Mock(),
+        thumbnail_service=Mock(),
+        state_manager=Mock(),
+    )
+    calls = []
+    monkeypatch.setattr("youmudow.app.controller.shutdown_all", lambda: calls.append(1))
+
+    controller.close()
+
+    assert calls == [1]

@@ -34,6 +34,13 @@ ALREADY_DOWNLOADED_RE = re.compile(r"\[download\]\s+(\S+)\s+has already been dow
 
 # Return code used to report "the process was killed for inactivity".
 TIMEOUT_RETURNCODE = -2
+# Return code used to report "the caller cancelled the run".
+CANCELLED_RETURNCODE = -3
+
+# Short-lived runs (search, metadata, playlist paging) that are still alive, so
+# closing the app can take them down instead of leaking them.
+_LIVE: set[subprocess.Popen[str]] = set()
+_LIVE_LOCK = threading.Lock()
 
 
 def _emit(log: Callable[[str], None] | None, message: str) -> None:
@@ -87,19 +94,75 @@ def terminate_process_group(process: subprocess.Popen) -> None:
         kill_process_group(process)
 
 
-def run_capture(args: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+def run_capture(
+    args: list[str],
+    timeout: int,
+    cancel_event: threading.Event | None = None,
+) -> subprocess.CompletedProcess[str]:
     """Run yt-dlp once and capture its complete output.
 
     Used for the short-lived search, metadata and playlist queries, which are
-    read as a whole rather than streamed.
+    read as a whole rather than streamed. Unlike ``subprocess.run`` it can be
+    cancelled, it kills the whole process group, and the run is registered so
+    :func:`shutdown_all` can take it down when the app exits.
     """
-    return subprocess.run(
+    process = subprocess.Popen(
         args,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=timeout,
-        check=False,
+        encoding="utf-8",
+        errors="replace",
+        start_new_session=True,
     )
+    with _LIVE_LOCK:
+        _LIVE.add(process)
+
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                terminate_process_group(process)
+                return _finished(args, process, CANCELLED_RETURNCODE)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                terminate_process_group(process)
+                return _finished(args, process, TIMEOUT_RETURNCODE)
+            try:
+                stdout, stderr = process.communicate(timeout=min(0.05, remaining))
+                return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
+            except subprocess.TimeoutExpired:
+                continue
+    finally:
+        with _LIVE_LOCK:
+            _LIVE.discard(process)
+        if process.poll() is None:
+            terminate_process_group(process)
+
+
+def _finished(
+    args: list[str], process: subprocess.Popen[str], returncode: int
+) -> subprocess.CompletedProcess[str]:
+    """Collect whatever the killed process already wrote."""
+    try:
+        stdout, stderr = process.communicate(timeout=2)
+    except subprocess.TimeoutExpired:
+        stdout, stderr = "", ""
+    return subprocess.CompletedProcess(args, returncode, stdout, stderr)
+
+
+def shutdown_all(timeout: float = 2.0) -> None:
+    """Terminate every captured run still alive (called when the app exits)."""
+    with _LIVE_LOCK:
+        processes = list(_LIVE)
+    for process in processes:
+        if process.poll() is not None:
+            continue
+        terminate_process_group(process)
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            logger.warning("A captured process did not exit within %.1fs", timeout)
 
 
 def run_process(
