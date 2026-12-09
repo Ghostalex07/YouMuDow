@@ -54,7 +54,9 @@ class FakeSearchAdapter:
         self.format_calls += 1
         return self.formats
 
-    def get_playlist_videos(self, url, limit=50, start=1):
+    def get_playlist_videos(self, url, limit=50, start=1, cancel_event=None):
+        if cancel_event is not None and cancel_event.is_set():
+            return []
         self.playlist_calls.append((url, limit, start))
         return list(self.playlist)[start - 1 : start - 1 + limit]
 
