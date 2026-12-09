@@ -84,6 +84,9 @@ class DownloadService:
         self._queue_event = threading.Event()
         self._paused = threading.Event()
         self._persist_lock = threading.Lock()
+        # Serializes whole flushes (snapshot + write) so a slow write cannot
+        # finish after a newer one and put an older queue back on disk.
+        self._flush_lock = threading.Lock()
         self._queue_thread: threading.Thread | None = None
 
     @property
@@ -223,24 +226,26 @@ class DownloadService:
             self._flush_queue()
 
     def _flush_queue(self) -> None:
-        with self._persist_lock:
-            if not self._persist_dirty:
-                return
-            if self._queue_file is None and self._library_store is None:
-                return
-            # Snapshot under the lock: the dispatcher can drop entries while the
-            # file is being written.
-            videos = list(self._queue.peek())
-            self._persist_dirty = False
-        try:
-            if self._library_store is not None:
-                self._library_store.replace_queue(
-                    [json.dumps(video_to_dict(video)) for video in videos]
-                )
-            elif self._queue_file is not None:
-                save_queue(self._queue_file, videos)
-        except (OSError, sqlite3.Error) as exc:
-            logger.debug("Could not persist the queue: %s", exc)
+        with self._flush_lock:
+            with self._persist_lock:
+                if not self._persist_dirty:
+                    return
+                if self._queue_file is None and self._library_store is None:
+                    return
+                # Snapshot under the lock: the dispatcher can drop entries while
+                # the file is being written. The flush lock is held until the
+                # write completes so two writers cannot overtake each other.
+                videos = list(self._queue.peek())
+                self._persist_dirty = False
+            try:
+                if self._library_store is not None:
+                    self._library_store.replace_queue(
+                        [json.dumps(video_to_dict(video)) for video in videos]
+                    )
+                elif self._queue_file is not None:
+                    save_queue(self._queue_file, videos)
+            except (OSError, sqlite3.Error) as exc:
+                logger.debug("Could not persist the queue: %s", exc)
 
     def flush_queue(self) -> None:
         """Write a pending queue change now, from the calling thread."""
