@@ -545,7 +545,7 @@ class TestSearch:
         logs = []
         adapter.set_log_callback(logs.append)
         with patch(
-            "subprocess.run",
+            "youmudow.adapters.ytdlp_adapter.run_capture",
             side_effect=subprocess.TimeoutExpired("yt-dlp", 30),
         ):
             results = adapter.search("query")
@@ -594,7 +594,7 @@ class TestGetMetadata:
 
     def test_timeout_returns_none(self, adapter):
         with patch(
-            "subprocess.run",
+            "youmudow.adapters.ytdlp_adapter.run_capture",
             side_effect=subprocess.TimeoutExpired("yt-dlp", 60),
         ):
             assert adapter.get_metadata("https://youtube.com/watch?v=test") is None
