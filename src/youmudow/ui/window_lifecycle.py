@@ -6,6 +6,7 @@ methods scattered between the menu and the search flow.
 """
 
 import logging
+import threading
 import tkinter as tk
 from typing import TYPE_CHECKING, Any
 
@@ -24,10 +25,23 @@ class WindowLifecycle:
 
     def __init__(self, window: "MainWindow") -> None:
         self._window = window
+        self._shutdown_thread: threading.Thread | None = None
+        self._closed = False
+        self._overlay_after_id: str | None = None
+
+    @property
+    def is_shutting_down(self) -> bool:
+        return self._shutdown_thread is not None
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
 
     def close(self) -> None:
         """The WM close button: hide into the tray when that is enabled."""
-        self.save_settings()
+        if self.is_shutting_down or self._closed:
+            return
+        self._save_settings_safely()
         if self.should_use_tray():
             self._window._tk_root.withdraw()
             return
@@ -58,10 +72,83 @@ class WindowLifecycle:
         return window._tray.start()
 
     def shutdown(self) -> None:
-        self.save_settings()
-        self._window._controller.stop_downloads()
-        self._window._controller.close()
-        self._window.destroy()
+        """Start the teardown without blocking the Tk thread.
+
+        ``DownloadService.stop()`` joins workers with real timeouts, so running
+        it here would freeze the window (and any worker still trying to
+        marshal a progress event). The services stop in a worker thread while
+        the main loop keeps pumping; the root is destroyed only once the store
+        and the download workers are closed.
+        """
+        if self.is_shutting_down or self._closed:
+            return
+        self._save_settings_safely()
+        self._window._closing = True
+        self._window.show_closing_state()
+        thread = threading.Thread(target=self._stop_services, name="youmudow-shutdown")
+        self._shutdown_thread = thread
+        try:
+            thread.start()
+        except RuntimeError:
+            logger.exception("Could not start the shutdown thread; closing inline")
+            self._stop_services()
+            self._finish_destroy()
+            return
+        try:
+            self._overlay_after_id = self._window._tk_root.after(150, self._show_closing_overlay)
+        except (tk.TclError, RuntimeError):
+            self._overlay_after_id = None
+        self._poll_shutdown()
+
+    def _save_settings_safely(self) -> None:
+        """Persist settings, but never let a failure block the shutdown."""
+        try:
+            self.save_settings()
+        except Exception:
+            logger.exception("Failed to save the settings during shutdown")
+
+    def _stop_services(self) -> None:
+        controller = self._window._controller
+        try:
+            controller.stop_downloads()
+        except Exception:
+            logger.exception("Failed to stop the downloads during shutdown")
+        try:
+            controller.close()
+        except Exception:
+            logger.exception("Failed to close the services during shutdown")
+
+    def _poll_shutdown(self) -> None:
+        thread = self._shutdown_thread
+        if not self._closed and thread is not None and thread.is_alive():
+            try:
+                self._window._tk_root.after(50, self._poll_shutdown)
+            except (tk.TclError, RuntimeError):
+                self._closed = True  # the root is already gone
+            return
+        self._finish_destroy()
+
+    def _show_closing_overlay(self) -> None:
+        self._overlay_after_id = None
+        if self._closed:
+            return
+        self._window.show_closing_overlay()
+
+    def _finish_destroy(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        root = self._window._tk_root
+        token, self._overlay_after_id = self._overlay_after_id, None
+        if token is not None:
+            try:
+                root.after_cancel(token)
+            except (tk.TclError, RuntimeError):
+                pass
+        try:
+            self._window.destroy()
+        except (tk.TclError, RuntimeError):
+            logger.debug("The window was already destroyed")
 
     def quit(self) -> None:
         """File > Exit: always leaves the application, tray or not."""

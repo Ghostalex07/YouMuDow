@@ -7,6 +7,247 @@
 > durante el trabajo. No es una lista de deseos: todo lo marcado como **verificado**
 > se comprobó en el código o en una ejecución real.
 
+## Estado actual (2026-12-10) — leer esto primero
+
+> Base: `main` @ `a6ef514` (release 1.31.4). Suite: 1.248+ tests, cobertura de
+> ramas 88,37 %, `ruff`/`mypy` limpios, `pip-audit` sin CVEs conocidos.
+>
+> Las entradas de las secciones siguientes son **histórico**: se escribieron
+> sobre `2edf772` (2026-11-13, 727 tests) y varias ya están resueltas
+> (cobertura, `fsync` del directorio, release probado). No las borro porque
+> conservan contexto útil; el trabajo pendiente real es el de esta sección.
+
+### A1–A3 — hechas (rama `fix/robustness-a1-a3`)
+
+- **A1**: los eventos hacia Tkinter pasan por `TkEventPump` (`ui/background.py`);
+  los hilos productores solo encolan, el hilo principal drena con `after()`.
+- **A2**: el cierre pide cancelación, ejecuta el shutdown en un hilo aparte y
+  destruye la ventana cuando termina; la UI sigue respondiendo y muestra un
+  overlay si tarda más de 150 ms.
+- **A3**: `run_capture()` y `run_process()` registran sus procesos mediante
+  `_tracked()`; las descargas van a un registro propio (`_DOWNLOADS`) para que
+  parar la cola no mate búsquedas en vuelo, y `DownloadService.stop()` usa un
+  deadline compartido y mata los procesos de los workers que no terminan.
+  Tras `stop()` el servicio sella los eventos: ningún callback puede escribir
+  en la UI ni en SQLite después de que el cierre haya empezado.
+
+### P1 — pendiente
+
+#### A4 — Encolado por lotes O(n²)
+
+- **Dónde:** `app/controller.py` (alta por URL), `app/state.py` (`add_to_queue`
+  notifica y persiste por cada entrada), `ui/window_actions.py` (pegar lote).
+- **Por qué:** encolar 500 URLs tarda ~416 ms y 1.000 ~1.592 ms; el coste crece
+  al cuadrado porque cada alta recorre la cola y emite un snapshot completo.
+- **Arreglo:** API `add_many(videos)` que valide y añada bajo un solo lock,
+  notifique una vez y persista una vez. Mantener `add_to_queue` como envoltorio.
+- **Tests:** 1.000 URLs por debajo de un umbral fijo, un único `on_change`,
+  una única escritura de cola, misma semántica de duplicados que hoy.
+- **Depende de:** A5 (comparten la comprobación de duplicados).
+
+#### A5 — Alta atómica de URLs para evitar duplicados
+
+- **Dónde:** `app/state.py` (`add_to_queue`), `services/download_service.py`
+  (`_queue.has_url` antes de `add`).
+- **Por qué:** el patrón comprobar-y-añadir no es atómico frente a dos hilos
+  (UI y servidor HTTP); dos peticiones simultáneas pueden encolar la misma URL.
+- **Arreglo:** añadir dentro del lock existente devolviendo si se insertó; que
+  los llamadores usen ese resultado en vez de comprobar antes.
+- **Tests:** dos hilos con la misma URL dejan una sola entrada; el segundo
+  llamador recibe `False`; no se pierde ninguna URL distinta.
+- **Depende de:** nada.
+
+#### A6 — Validar URLs deserializadas (inyección de argumentos)
+
+- **Dónde:** `services/queue_store.py` (`video_from_dict`), `adapters/ytdlp_args.py`
+  (la URL va al argv), `adapters/ytdlp_adapter.py`.
+- **Por qué:** una cola persistida manipulada puede contener
+  `--exec=<comando>` como «URL»; yt-dlp lo interpreta como opción. Requiere
+  escritura local, pero el arreglo es barato.
+- **Arreglo:** validar con `is_supported_url()` al restaurar y antes de construir
+  el argv; rechazar valores que empiecen por `-`. Descartar la entrada con log.
+- **Tests:** URL `--exec=...` rechazada al restaurar; URL no http(s) rechazada;
+  una cola legítima se restaura igual; el argv no contiene tokens de opción.
+- **Depende de:** nada.
+
+#### A7 — Timeout y límite de conexiones HTTP
+
+- **Dónde:** `server.py` (`_Handler`, `make_server`).
+- **Por qué:** sin `timeout` de socket ni tope de conexiones, un cliente lento
+  (slowloris) puede abrir hilos indefinidamente; `ThreadingHTTPServer` no limita.
+- **Arreglo:** `timeout` de lectura en el handler (cerrar si expira) y un
+  semáforo de conexiones simultáneas con 503 al superar el límite; excluir SSE
+  del cómputo de tiempo o usar un timeout mayor.
+- **Tests:** cliente que no envía body no bloquea a otro; el exceso devuelve
+  503; SSE sigue funcionando; el 400 por body grande se mantiene.
+- **Depende de:** B5 (cierre ordenado de hilos).
+
+### P2 — pendiente
+
+#### B1 — Sincronizar la UI después de Stop
+
+- **Dónde:** `services/download_service.py` (`stop`), `app/state.py` (`stop_all`).
+- **Por qué:** los pendientes reencolados por `stop()` no llegan a la UI hasta
+  el siguiente cambio; tras pulsar Stop la cola puede verse vacía.
+- **Arreglo:** emitir un `QUEUE_UPDATED`/snapshot de resincronización al final de
+  `stop()`, después de reencolar y persistir.
+- **Tests:** con 3 pendientes, tras `stop()` la instantánea los muestra.
+
+#### B2 — Evitar perder eventos COMPLETED durante el cierre
+
+- **Dónde:** `services/download_service.py` (`stop`, emisión de COMPLETED),
+  `ui/window_state.py`.
+- **Por qué:** un COMPLETED emitido mientras se cierra puede llegar después de
+  que la ventana se destruya y no registrarse en historial.
+- **Arreglo:** decidir el destino del evento antes de cerrar la ventana: escribir
+  el historial en el servicio (no en la UI) o drenar la cola de eventos antes
+  de `destroy()`.
+- **Tests:** descarga que termina justo al cerrar aparece en el historial.
+
+#### B3 — Persistencia y recuperación de errores
+
+- **Dónde:** `services/download_service.py` (`_flush_queue`), `services/library_store.py`.
+- **Por qué:** un fallo de escritura (disco lleno, permisos) se registra pero el
+  estado «dirty» puede perderse; no hay reintento.
+- **Arreglo:** reintentar con backoff acotado, conservar el flag dirty y exponer
+  el fallo en la UI/CLI.
+- **Tests:** store que falla una vez y luego acepta → la cola acaba escrita;
+  fallo permanente → el flag sigue dirty.
+
+#### B4 — SQLite multiinstancia y `busy_timeout`
+
+- **Dónde:** `services/library_store.py`.
+- **Por qué:** dos instancias de la app comparten `youmudow.db`; sin
+  `busy_timeout` la segunda recibe `database is locked` de inmediato.
+- **Arreglo:** `PRAGMA busy_timeout=5000` y, opcionalmente, aviso de instancia
+  ya abierta.
+- **Tests:** dos conexiones, una con transacción abierta, la otra espera y
+  termina; sin excepción.
+
+#### B5 — Cierre ordenado de los hilos del servidor
+
+- **Dónde:** `server.py` (`serve`, `ThreadingHTTPServer`).
+- **Por qué:** `daemon_threads=True` y `shutdown()` no esperan a los handlers;
+  pueden usar el store ya cerrado.
+- **Arreglo:** contar peticiones activas y esperarlas (con timeout) antes de
+  cerrar el store; SSE se cierra con un evento de parada.
+- **Tests:** petición lenta en curso, `serve()` no cierra el store hasta que
+  termina; el apagado no se cuelga.
+
+#### B6 — IDs persistentes de cola
+
+- **Dónde:** `services/queue_store.py`, `app/state.py` (`_assign_queue_id`),
+  `server.py` (`next_queue_id`).
+- **Por qué:** al restaurar, las entradas muestran id 0 y `DELETE /api/queue/0`
+  puede cancelar la primera entrada restaurada; el contador se reinicia.
+- **Arreglo:** persistir el id en `video_to_dict`/`video_from_dict` y calcular
+  el siguiente como `max(id)+1`.
+- **Tests:** restaurar conserva ids; borrar por id afecta a la entrada correcta.
+
+#### B7 — Corregir las dos violaciones de arquitectura
+
+- **Dónde:** `services/diagnostics_service.py:15` (importa `app.config`),
+  `adapters/ytdlp_args.py:162` (importa `services.environment_service`).
+- **Por qué:** rompen la regla documentada en `docs/architecture.md`; la segunda
+  existe para evitar un import circular, síntoma de límites mal cortados.
+- **Arreglo:** mover rutas/constantes de config a un módulo neutral (p. ej.
+  `paths.py`) e inyectar el flag de JS runtime como parámetro en `build_base_args`.
+- **Tests:** test de dirección de imports por AST; los flujos actuales siguen
+  verdes.
+
+#### B8 — Endurecer CI/CD
+
+- **Dónde:** `.github/workflows/ci.yml`, `release.yml`.
+- **Por qué:** acciones pinadas por tag (mutable), `contents: write` a nivel de
+  workflow, `release.yml` valida sin `--cov-fail-under`, Node 20 deprecado.
+- **Arreglo:** pinar por SHA, permisos por job, aplicar el floor de cobertura en
+  release, subir versiones de actions.
+- **Tests:** workflow válido (`actionlint` opcional); un release de prueba.
+
+#### B9 — Sincronizar documentación
+
+- **Dónde:** `README.md` (macOS, JSON como almacenamiento),
+  `SECURITY.md` (versiones 1.2.x), `docs/backlog.md`.
+- **Por qué:** prometen soporte y almacenamiento que ya no existen.
+- **Arreglo:** corregir las secciones; dejar este backlog como estado vivo y el
+  histórico marcado.
+- **Tests:** script que compare `pyproject.toml`/CHANGELOG/etiqueta.
+
+#### B10 — Ampliar tests de UI
+
+- **Dónde:** `ui/window.py` (73 %), `window_actions.py` (76 %),
+  `window_menu.py` (79 %), `window_state.py` (79 %).
+- **Por qué:** es la zona con menos cobertura y donde viven los flujos de menú.
+- **Arreglo:** tests de acciones de menú, overlay de cierre, bandeja y atajos;
+  smoke de integración en Windows.
+- **Tests:** subir cada módulo por encima del 85 %.
+
+### P3 — pendiente
+
+#### C1 — Completar internacionalización
+
+- **Dónde:** `ui/widgets/history_panel.py:72,178`, diálogo About,
+  `i18n_catalog.py`.
+- **Arreglo:** mover las cadenas al catálogo y añadir la traducción `es`.
+- **Tests:** toda clave del catálogo existe en ambos idiomas.
+
+#### C2 — Confinar borrado de duplicados y rutas de settings
+
+- **Dónde:** `server.py` (`POST /api/library/duplicates`,
+  `PATCH /api/settings`).
+- **Arreglo:** aceptar solo rutas dentro del directorio de descargas configurado;
+  rechazar `..` y rutas absolutas fuera.
+- **Tests:** `../` y `/etc/...` rechazados; rutas válidas siguen funcionando.
+
+#### C3 — Exigir token en `make_server`
+
+- **Dónde:** `server.py` (`make_server`).
+- **Arreglo:** generar token si falta, también en loopback, como hace `serve()`.
+- **Tests:** `make_server(host="127.0.0.1", token=None)` exige cabecera.
+
+#### C4 — Endurecer permisos de logs y SQLite
+
+- **Dónde:** `app/logging_setup.py`, `services/library_store.py`.
+- **Arreglo:** crear logs y BD con 0600 y el directorio con 0700.
+- **Tests:** en POSIX, comprobar `st_mode`.
+
+#### C5 — Gestión de eventos SSE
+
+- **Dónde:** `server.py` (`/api/events`).
+- **Arreglo:** no descartar eventos terminales aunque la cola esté llena;
+  coalescer solo progreso.
+- **Tests:** cliente lento recibe COMPLETED.
+
+#### C6 — Validar `html_url`
+
+- **Dónde:** `services/update_service.py`.
+- **Arreglo:** aceptar solo `https://github.com/...` antes de `webbrowser.open`.
+- **Tests:** respuestas con `javascript:` o dominio ajeno se ignoran.
+
+#### C7 — Icono y versión de PyInstaller
+
+- **Dónde:** `scripts/build.py`, `pyproject.toml`.
+- **Arreglo:** `--icon` con un `.ico`/`.png`, subir PyInstaller a 6.22.x y
+  mantener el smoke del binario.
+- **Tests:** el binario de CI arranca y muestra icono (manual en Windows).
+
+### P4 — pendiente
+
+- Lockfile con hashes (`pip-compile`/`uv`) y auditoría reproducible.
+- Atestaciones de procedencia (`actions/attest-build-provenance`).
+- Firma de Windows (Authenticode) cuando haya certificado.
+- Builds reproducibles (timestamps, `SOURCE_DATE_EPOCH`).
+- Tests E2E con descargas reales controladas (servidor local, no YouTube).
+
+### Notas de descartes
+
+- El `DownloadOptions` compartido en presets quedó descartado: `apply_preset`
+  solo copia valores, no muta la instancia compartida.
+- La carrera de `_last_progress_notify` es benigna (como mucho un repintado
+  redundante) y no merece un lock.
+
+---
+
 ## Cómo usar este documento
 
 - **P1** = puede afectar al usuario o romper el CI. Atender primero.

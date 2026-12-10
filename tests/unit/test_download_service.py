@@ -1585,3 +1585,131 @@ def test_a_flush_racing_a_write_keeps_the_newest_snapshot():
     second.join(5)
 
     assert len(store.writes[-1]) == 2
+
+
+# --- A3: stopping must not wait per worker, and must kill survivors ---------
+
+
+class _StuckWorker:
+    """A worker that never acknowledges the stop signal."""
+
+    worker_id = "stuck"
+
+    def __init__(self) -> None:
+        self.joins: list[float | None] = []
+        self.cancelled = False
+        self.stopped = False
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    def join(self, timeout: float | None = None) -> None:
+        self.joins.append(timeout)
+        if timeout:
+            time.sleep(timeout)
+
+    def is_alive(self) -> bool:
+        return True
+
+
+def test_stop_takes_down_the_processes_of_a_worker_that_never_ends(monkeypatch):
+    service = DownloadService(adapter=Mock())
+    worker = _StuckWorker()
+    service._workers.append(worker)
+    service._run_event.set()
+    killed: list[float] = []
+    monkeypatch.setattr(
+        "youmudow.services.download_service.shutdown_downloads",
+        lambda timeout=2.0: killed.append(timeout),
+    )
+
+    service.stop(timeout=0.2)
+
+    assert worker.cancelled and worker.stopped
+    assert killed, "a surviving worker's yt-dlp process must be terminated"
+
+
+def test_stop_waits_the_timeout_once_not_once_per_worker(monkeypatch):
+    service = DownloadService(adapter=Mock())
+    service._workers.extend(_StuckWorker() for _ in range(3))
+    service._run_event.set()
+    monkeypatch.setattr(
+        "youmudow.services.download_service.shutdown_downloads", lambda timeout=2.0: None
+    )
+    started = time.monotonic()
+
+    service.stop(timeout=0.2)
+
+    # Sequential joins would spend 3 x 0.2 s in the first pass alone.
+    assert time.monotonic() - started < 0.7
+
+
+def test_stop_seals_the_events_so_no_callback_runs_after_it_returns():
+    service = DownloadService(adapter=Mock())
+    service._run_event.set()
+    seen = []
+    service.on_event(seen.append)
+
+    service.stop(timeout=0.1)
+    service._emit_event(
+        DownloadEvent(
+            type=DownloadEventType.PROGRESS, video=Video(title="v", url="https://x.test/v")
+        )
+    )
+
+    assert seen == []
+
+
+def test_sealing_the_events_waits_for_the_callback_in_flight():
+    service = DownloadService(adapter=Mock())
+    service._run_event.set()
+    started, release = threading.Event(), threading.Event()
+
+    def slow(event):
+        started.set()
+        release.wait(5)
+
+    service.on_event(slow)
+    emitter = threading.Thread(
+        target=service._emit_event,
+        args=(
+            DownloadEvent(
+                type=DownloadEventType.PROGRESS, video=Video(title="v", url="https://x.test/v")
+            ),
+        ),
+    )
+    emitter.start()
+    assert started.wait(2)
+
+    stopper = threading.Thread(target=service.stop, kwargs={"timeout": 0.1})
+    stopper.start()
+    time.sleep(0.2)
+    blocked = stopper.is_alive()
+
+    release.set()
+    emitter.join(timeout=2)
+    stopper.join(timeout=5)
+
+    assert blocked, "stop() must not return while a callback may still write"
+    assert not stopper.is_alive()
+
+
+def test_start_reopens_the_events_after_a_stop():
+    service = DownloadService(adapter=Mock())
+    seen = []
+    service.on_event(seen.append)
+
+    service.start()
+    service.stop(timeout=0.1)
+    service.start()
+    service._emit_event(
+        DownloadEvent(type=DownloadEventType.PROGRESS, video=Video(title="v", url="u"))
+    )
+
+    try:
+        assert seen, "a restarted service must deliver events again"
+    finally:
+        service.stop(timeout=0.1)

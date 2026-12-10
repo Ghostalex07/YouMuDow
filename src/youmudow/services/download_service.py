@@ -4,11 +4,13 @@ import json
 import logging
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from youmudow.adapters.ytdlp_adapter import ProgressCallback, YtdlpAdapter
+from youmudow.adapters.ytdlp_process import shutdown_downloads
 from youmudow.domain.enums import DownloadStatus
 from youmudow.domain.models import Video
 
@@ -80,6 +82,13 @@ class DownloadService:
         self._lock = threading.Lock()
         self._lifecycle_lock = threading.Lock()
         self._callbacks_lock = threading.Lock()
+        # Held while event callbacks run, so stop() can wait for the one in
+        # flight and then refuse any later one. Re-entrant because a callback
+        # may itself call back into the service.
+        self._events_lock = threading.Lock()
+        self._events_idle = threading.Condition(self._events_lock)
+        self._events_in_flight: dict[int, int] = {}
+        self._accept_events = True
         self._active_downloads: dict[int, Video] = {}
         self._queue_event = threading.Event()
         self._paused = threading.Event()
@@ -319,6 +328,8 @@ class DownloadService:
             if previous_thread is not None and previous_thread.is_alive():
                 # Only after an abnormal stop(); avoid two queue threads.
                 previous_thread.join(timeout=1.0)
+            with self._events_lock:
+                self._accept_events = True
             self._run_event.set()
             self._workers.clear()
             with self._lock:
@@ -358,19 +369,35 @@ class DownloadService:
             for worker in workers:
                 worker.cancel()
                 worker.stop()
+            # One deadline for the whole pool: waiting ``timeout`` per worker
+            # would make a close with three stuck workers take 15 s.
+            deadline = time.monotonic() + timeout
             for worker in workers:
                 if worker is threading.current_thread():
                     # A callback may call stop() from the worker's own thread.
                     continue
-                worker.join(timeout=timeout)
+                worker.join(timeout=max(0.0, deadline - time.monotonic()))
                 if worker.is_alive():
                     logger.error(
                         "Worker %s did not terminate within %.1fs; its subprocess "
-                        "may have ignored the terminate/cancel request. It can no "
-                        "longer affect application state.",
+                        "may have ignored the terminate/cancel request.",
                         worker.worker_id,
                         timeout,
                     )
+
+            survivors = [
+                worker
+                for worker in workers
+                if worker is not threading.current_thread() and worker.is_alive()
+            ]
+            if survivors:
+                # Tracked download processes may be what keeps the workers
+                # blocked: kill them, then give the workers a short grace
+                # period to unwind before the store is closed.
+                shutdown_downloads()
+                grace = time.monotonic() + min(timeout, 1.0)
+                for worker in survivors:
+                    worker.join(timeout=max(0.0, grace - time.monotonic()))
 
             # A racing start() may have spawned a fresh worker set while we were
             # joining; that set becomes the live one. Otherwise any leftover
@@ -435,6 +462,10 @@ class DownloadService:
         if persist_thread is not None and persist_thread is not threading.current_thread():
             persist_thread.join(timeout=1.0)
         self._persist_thread = None
+
+        # No callback may run after stop() returns: the window and SQLite are
+        # closed right after it, and a straggling worker must not touch them.
+        self._seal_events()
 
     def cancel_video(self, video: Video) -> bool:
         """Cancel a video.
@@ -554,14 +585,56 @@ class DownloadService:
         message = video.error_message or "Download failed"
         return DownloadEvent(type=DownloadEventType.ERROR, video=video, error=message)
 
+    def _seal_events(self, timeout: float = 2.0) -> None:
+        """Stop delivering events and wait for callbacks already running.
+
+        A callback may itself call ``stop()`` (a menu action that stops the
+        queue), so callbacks running on the caller's thread are not waited
+        for: that would deadlock against the join that stop() just did. A
+        genuinely stuck callback is bounded by ``timeout`` so closing can
+        never hang forever.
+        """
+        me = threading.get_ident()
+        deadline = time.monotonic() + timeout
+        with self._events_idle:
+            self._accept_events = False
+            while any(tid != me for tid in self._events_in_flight):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    logger.error("Event callbacks still running at shutdown; closing anyway")
+                    return
+                self._events_idle.wait(timeout=remaining)
+
     def _emit_event(self, event: DownloadEvent) -> None:
-        with self._callbacks_lock:
-            callbacks = list(self._event_callbacks)
-        for callback in callbacks:
-            try:
-                callback(event)
-            except Exception:
-                logger.exception("Event callback failed for %s", event.type.value)
+        with self._events_lock:
+            if not self._accept_events:
+                logger.debug(
+                    "Ignoring %s event for %s: the service is stopping",
+                    event.type.value,
+                    event.video.url,
+                )
+                return
+            thread_id = threading.get_ident()
+            self._events_in_flight[thread_id] = self._events_in_flight.get(thread_id, 0) + 1
+            with self._callbacks_lock:
+                callbacks = list(self._event_callbacks)
+        try:
+            # Callbacks run without the registry lock: a worker finishing while
+            # another thread stops the service must not block on it.
+            for callback in callbacks:
+                try:
+                    callback(event)
+                except Exception:
+                    logger.exception("Event callback failed for %s", event.type.value)
+        finally:
+            with self._events_idle:
+                depth = self._events_in_flight.get(thread_id, 1) - 1
+                if depth > 0:
+                    self._events_in_flight[thread_id] = depth
+                else:
+                    self._events_in_flight.pop(thread_id, None)
+                if not self._events_in_flight:
+                    self._events_idle.notify_all()
 
     def download_now(
         self,
