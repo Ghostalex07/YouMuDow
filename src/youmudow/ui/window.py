@@ -96,13 +96,14 @@ class MainWindow(MainWindowProtocol):
         self._shutdown_after_id: str | None = None
         self._lifecycle = WindowLifecycle(self)
         self._search = WindowSearch(self)
-        self._state = WindowState(self)
         self._menu = WindowMenu(self)
         self._controller_impl: AppControllerProtocol = controller
         self._tk_root = create_root()
         self._tk_root.title(f"YouMuDow v{__version__}")
         self._tk_root.withdraw()
         self._tk_root.minsize(800, 600)
+        # Needs the root, so it is built right after create_root().
+        self._state = WindowState(self)
         apply_font_scale(self._config.get_str("font_scale", "normal") if self._config else "normal")
         saved_theme = self._config.get("theme", "dark") if self._config else "dark"
         theme: ThemeName = "light" if saved_theme == "light" else "dark"
@@ -114,6 +115,8 @@ class MainWindow(MainWindowProtocol):
         self._tk_root.configure(bg=_c("bg"))
 
         self._restored_count = restored_count
+        self._closing = False
+        self._closing_overlay: tk.Frame | None = None
         self._tray: TrayIcon | None = None
         self._selected_video_impl: Video | None = None
         self._is_searching = False
@@ -468,9 +471,6 @@ class MainWindow(MainWindowProtocol):
     def _setup_state_observer(self) -> None:
         self._state.attach()
 
-    def _flush_state_refresh(self) -> None:
-        self._state.flush()
-
     def _update_from_snapshot(self, snapshot: AppStateData) -> None:
         try:
             self._state.apply(snapshot)
@@ -481,6 +481,33 @@ class MainWindow(MainWindowProtocol):
         status_bar = self._status_bar
         if status_bar is not None:
             status_bar.set_status(message)
+
+    def show_closing_state(self) -> None:
+        """Tell the user the app is closing before the services wind down."""
+        self._set_status(t("Closing application..."))
+
+    def show_closing_overlay(self) -> None:
+        """Cover the window while a slow shutdown finishes.
+
+        The overlay blocks clicks on the widgets underneath, so nothing can be
+        queued while the download service and the store are closing.
+        """
+        if self._closing_overlay is not None:
+            return
+        try:
+            overlay = tk.Frame(self._tk_root, bg=_c("bg"))
+            tk.Label(
+                overlay,
+                text=t("Closing application..."),
+                bg=_c("bg"),
+                fg=_c("text"),
+            ).place(relx=0.5, rely=0.5, anchor="center")
+            overlay.place(relwidth=1, relheight=1)
+            overlay.lift()
+        except tk.TclError:
+            logger.debug("Could not show the closing overlay")
+            return
+        self._closing_overlay = overlay
 
     def _update_button_states(self) -> None:
         search_bar = self._search_bar
@@ -645,6 +672,8 @@ class MainWindow(MainWindowProtocol):
     # ------------------------------------------------------------------
 
     def _on_search(self) -> None:
+        if self._closing:
+            return
         self._search.start()
 
     @property
@@ -692,6 +721,8 @@ class MainWindow(MainWindowProtocol):
         self._search.cancel()
 
     def _handle_playlist_input(self, url: str) -> None:
+        if self._closing:
+            return
         self._search.handle_playlist(url)
 
     @property
@@ -711,18 +742,14 @@ class MainWindow(MainWindowProtocol):
         self._search.on_complete(videos)
 
     def _schedule(self, callback: Callable[..., Any], *args: Any) -> None:
-        """Schedule a callback on the Tk main loop.
+        """Queue a callback for the Tk main loop.
 
-        Handles teardown races where a background thread tries to reach the
-        main loop after the window has been destroyed or the loop has stopped.
+        Safe from any thread: this only appends to the event pump, which the
+        main thread drains. Touching ``after()`` here would block a worker
+        while Tk is busy (or silently drop the callback when it is not inside
+        ``mainloop()``), which is exactly the backpressure the pump avoids.
         """
-        try:
-            self._tk_root.after(0, callback, *args)
-        except (tk.TclError, RuntimeError):
-            logger.debug(
-                "Main window closed, dropping scheduled callback",
-                exc_info=True,
-            )
+        self._state.call_soon(callback, *args)
 
     # ------------------------------------------------------------------
     # Startup and maintenance actions
@@ -795,6 +822,8 @@ class MainWindow(MainWindowProtocol):
         return True
 
     def _on_download_now(self) -> None:
+        if self._closing:
+            return
         results_cards = self._results_cards
         detail_panel = self._detail_panel_widget
         if results_cards is None or detail_panel is None:
@@ -836,7 +865,7 @@ class MainWindow(MainWindowProtocol):
         self._update_button_states()
 
     def _on_start_queue(self) -> None:
-        if self._is_downloading:
+        if self._closing or self._is_downloading:
             return
         self._update_button_states()
         self._controller.start_downloads()
@@ -942,6 +971,7 @@ class MainWindow(MainWindowProtocol):
         self._tk_root.mainloop()
 
     def destroy(self) -> None:
+        self._state.close()
         if self._tray is not None:
             self._tray.stop()
             self._tray = None

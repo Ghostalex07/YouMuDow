@@ -15,6 +15,7 @@ import signal
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -22,7 +23,7 @@ from youmudow.adapters.ytdlp_parsing import parse_progress
 from youmudow.domain.exceptions import YtDlpNotFoundError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from youmudow.adapters.ytdlp_adapter import YtdlpConfig
     from youmudow.domain.models import Video
@@ -41,6 +42,33 @@ CANCELLED_RETURNCODE = -3
 # closing the app can take them down instead of leaking them.
 _LIVE: set[subprocess.Popen[str]] = set()
 _LIVE_LOCK = threading.Lock()
+
+# Streamed downloads live in their own registry: stopping the download service
+# must kill its yt-dlp children without touching an unrelated search or update
+# check that happens to run at the same time.
+_DOWNLOADS: set[subprocess.Popen[str]] = set()
+_DOWNLOADS_LOCK = threading.Lock()
+
+
+@contextmanager
+def _tracked(
+    process: subprocess.Popen[str], *, downloads: bool = False
+) -> Iterator[subprocess.Popen[str]]:
+    """Keep a live process in its registry for exactly as long as it runs.
+
+    Captured queries and streamed downloads are kept apart so stopping the
+    queue only kills its own children. Registration happens right after
+    spawning and removal in ``finally``, whatever the outcome (success, cancel,
+    timeout or an unexpected exception).
+    """
+    registry, lock = (_DOWNLOADS, _DOWNLOADS_LOCK) if downloads else (_LIVE, _LIVE_LOCK)
+    with lock:
+        registry.add(process)
+    try:
+        yield process
+    finally:
+        with lock:
+            registry.discard(process)
 
 
 def _emit(log: Callable[[str], None] | None, message: str) -> None:
@@ -115,29 +143,25 @@ def run_capture(
         errors="replace",
         start_new_session=True,
     )
-    with _LIVE_LOCK:
-        _LIVE.add(process)
-
-    deadline = time.monotonic() + timeout
-    try:
-        while True:
-            if cancel_event is not None and cancel_event.is_set():
+    with _tracked(process):
+        deadline = time.monotonic() + timeout
+        try:
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    terminate_process_group(process)
+                    return _finished(args, process, CANCELLED_RETURNCODE)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    terminate_process_group(process)
+                    return _finished(args, process, TIMEOUT_RETURNCODE)
+                try:
+                    stdout, stderr = process.communicate(timeout=min(0.05, remaining))
+                    return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
+                except subprocess.TimeoutExpired:
+                    continue
+        finally:
+            if process.poll() is None:
                 terminate_process_group(process)
-                return _finished(args, process, CANCELLED_RETURNCODE)
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                terminate_process_group(process)
-                return _finished(args, process, TIMEOUT_RETURNCODE)
-            try:
-                stdout, stderr = process.communicate(timeout=min(0.05, remaining))
-                return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
-            except subprocess.TimeoutExpired:
-                continue
-    finally:
-        with _LIVE_LOCK:
-            _LIVE.discard(process)
-        if process.poll() is None:
-            terminate_process_group(process)
 
 
 def _finished(
@@ -151,10 +175,7 @@ def _finished(
     return subprocess.CompletedProcess(args, returncode, stdout, stderr)
 
 
-def shutdown_all(timeout: float = 2.0) -> None:
-    """Terminate every captured run still alive (called when the app exits)."""
-    with _LIVE_LOCK:
-        processes = list(_LIVE)
+def _terminate_all(processes: list[subprocess.Popen[str]], timeout: float, label: str) -> None:
     for process in processes:
         if process.poll() is not None:
             continue
@@ -162,7 +183,27 @@ def shutdown_all(timeout: float = 2.0) -> None:
         try:
             process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            logger.warning("A captured process did not exit within %.1fs", timeout)
+            logger.warning("A %s process did not exit within %.1fs", label, timeout)
+
+
+def shutdown_downloads(timeout: float = 2.0) -> None:
+    """Terminate only the streamed downloads still alive.
+
+    Called by ``DownloadService.stop()``: a search or update run started by the
+    UI must survive the user stopping the queue.
+    """
+    with _DOWNLOADS_LOCK:
+        processes = list(_DOWNLOADS)
+    _terminate_all(processes, timeout, "download")
+
+
+def shutdown_all(timeout: float = 2.0) -> None:
+    """Terminate every process the app started (called when the app exits)."""
+    with _LIVE_LOCK:
+        captures = list(_LIVE)
+    with _DOWNLOADS_LOCK:
+        downloads = list(_DOWNLOADS)
+    _terminate_all(captures + downloads, timeout, "yt-dlp")
 
 
 def run_process(
@@ -239,52 +280,53 @@ def run_process(
         except (OSError, ValueError, json.JSONDecodeError) as e:
             logger.debug("Output reader stopped for %s: %s", video.url, e)
 
-    reader = threading.Thread(target=read_output, daemon=True)
-    reader.start()
+    with _tracked(process, downloads=True):
+        reader = threading.Thread(target=read_output, daemon=True)
+        reader.start()
 
-    timeout_reached = False
-    try:
-        if cancel_event is None:
-            process.wait(timeout=config.download_timeout)
-        else:
-            deadline = time.monotonic() + config.download_timeout
-            while process.poll() is None:
-                if cancel_event.is_set():
-                    _emit(log, "[CANCEL] Cancelled, terminating process")
-                    terminate_process_group(process)
-                    break
-                # download_timeout is an inactivity budget: every line
-                # yt-dlp writes pushes the deadline back, so a download that
-                # is still reporting progress is never killed.
-                activity.clear()
-                if activity.wait(timeout=0.1):
-                    deadline = time.monotonic() + config.download_timeout
-                elif time.monotonic() >= deadline:
-                    _emit(log, "[ERROR] Download timed out")
-                    terminate_process_group(process)
-                    timeout_reached = True
-                    break
-    except subprocess.TimeoutExpired:
-        _emit(log, "[ERROR] Download timed out")
-        kill_process_group(process)
-        timeout_reached = True
-    finally:
-        if process.poll() is None:
-            terminate_process_group(process)
-        # Close the read end from the main thread: this forces the reader to
-        # hit EOF even if the process died without closing stdout, so the
-        # reader thread cannot stay alive blocked on readline().
-        stdout = process.stdout
-        if stdout is not None:
-            try:
-                stdout.close()
-            except OSError:
-                pass
+        timeout_reached = False
+        try:
+            if cancel_event is None:
+                process.wait(timeout=config.download_timeout)
+            else:
+                deadline = time.monotonic() + config.download_timeout
+                while process.poll() is None:
+                    if cancel_event.is_set():
+                        _emit(log, "[CANCEL] Cancelled, terminating process")
+                        terminate_process_group(process)
+                        break
+                    # download_timeout is an inactivity budget: every line
+                    # yt-dlp writes pushes the deadline back, so a download that
+                    # is still reporting progress is never killed.
+                    activity.clear()
+                    if activity.wait(timeout=0.1):
+                        deadline = time.monotonic() + config.download_timeout
+                    elif time.monotonic() >= deadline:
+                        _emit(log, "[ERROR] Download timed out")
+                        terminate_process_group(process)
+                        timeout_reached = True
+                        break
+        except subprocess.TimeoutExpired:
+            _emit(log, "[ERROR] Download timed out")
+            kill_process_group(process)
+            timeout_reached = True
+        finally:
+            if process.poll() is None:
+                terminate_process_group(process)
+            # Close the read end from the main thread: this forces the reader to
+            # hit EOF even if the process died without closing stdout, so the
+            # reader thread cannot stay alive blocked on readline().
+            stdout = process.stdout
+            if stdout is not None:
+                try:
+                    stdout.close()
+                except OSError:
+                    pass
 
-    reader.join(timeout=2)
-    if reader.is_alive():
-        logger.warning("Output reader thread still alive for %s", video.url)
+        reader.join(timeout=2)
+        if reader.is_alive():
+            logger.warning("Output reader thread still alive for %s", video.url)
 
-    if timeout_reached:
-        return TIMEOUT_RETURNCODE, error_lines, destinations, already_downloaded
-    return process.returncode, error_lines, destinations, already_downloaded
+        if timeout_reached:
+            return TIMEOUT_RETURNCODE, error_lines, destinations, already_downloaded
+        return process.returncode, error_lines, destinations, already_downloaded

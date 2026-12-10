@@ -7,11 +7,13 @@ before painting: every applied snapshot repaints the queue and the status bar.
 from __future__ import annotations
 
 import logging
-import tkinter as tk
-from typing import TYPE_CHECKING
+from collections.abc import Callable
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
 from youmudow.app.state import AppMode, AppState, AppStateData
 from youmudow.i18n import t
+from youmudow.ui.background import TkEventPump
 from youmudow.ui.styles.constants import _c
 
 if TYPE_CHECKING:
@@ -25,29 +27,31 @@ class WindowState:
 
     def __init__(self, window: MainWindow) -> None:
         self._w = window
-        self._pending: AppStateData | None = None
-        self._scheduled = False
+        # Producer threads only enqueue; this pump is the sole Tk caller.
+        self._pump = TkEventPump(window._tk_root)
 
     def attach(self) -> None:
         def on_state_change(snapshot: AppStateData) -> None:
             # Coalesce bursts: the service emits several events per download and
-            # applying every snapshot costs a full queue repaint each time.
-            self._pending = snapshot
-            if self._scheduled:
-                return
-            self._scheduled = True
-            try:
-                self._w._tk_root.after(16, self._w._flush_state_refresh)
-            except (tk.TclError, RuntimeError):
-                self._scheduled = False
+            # applying every snapshot costs a full queue repaint each time. The
+            # snapshot travels inside the callback, so the pump's locked slot
+            # is the only shared state and the newest one cannot be lost to a
+            # read/clear race with a worker.
+            self._pump.call_latest(partial(self._render, snapshot))
 
         self._w._controller.state.on_change(on_state_change)
+        self._pump.start()
 
-    def flush(self) -> None:
-        snapshot, self._pending = self._pending, None
-        self._scheduled = False
-        if snapshot is not None:
-            self._w._update_from_snapshot(snapshot)
+    def call_soon(self, callback: Callable[..., Any], *args: Any) -> None:
+        """Queue a callback for the Tk thread; safe from worker threads."""
+        self._pump.call_soon(callback, *args)
+
+    def _render(self, snapshot: AppStateData) -> None:
+        self._w._update_from_snapshot(snapshot)
+
+    def close(self) -> None:
+        """Stop delivering events; called before the root is destroyed."""
+        self._pump.stop()
 
     def apply(self, snapshot: AppStateData) -> None:
         w = self._w
