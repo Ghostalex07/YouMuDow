@@ -328,9 +328,7 @@ def test_run_process_handles_a_missing_stdout(monkeypatch, tmp_path):
     fake = _FakeProcess(None)
     monkeypatch.setattr(module.subprocess, "Popen", lambda *a, **k: fake)
 
-    result = module.run_process(
-        ["yt-dlp"], tmp_path, _video(), None, None, _config()
-    )
+    result = module.run_process(["yt-dlp"], tmp_path, _video(), None, None, _config())
 
     assert result == (0, [], [], [])
 

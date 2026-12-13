@@ -152,7 +152,5 @@ class TestProfileListing:
         assert "Profile 1" in names
 
     def test_the_fallback_is_none_when_no_browser_exists(self, monkeypatch):
-        monkeypatch.setattr(
-            browser_profiles, "check_browser_profile", lambda _browser: (False, [])
-        )
+        monkeypatch.setattr(browser_profiles, "check_browser_profile", lambda _browser: (False, []))
         assert get_fallback_browser() is None

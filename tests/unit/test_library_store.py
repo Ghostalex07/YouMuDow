@@ -1,10 +1,12 @@
 """Tests for the SQLite library store."""
 
 import json
+from unittest.mock import Mock
 
 import pytest
 
 from youmudow.domain.models import HistoryEntry
+from youmudow.services.folder_scan import ScannedFile
 from youmudow.services.library_store import MAX_HISTORY, LibraryStore
 
 
@@ -356,5 +358,76 @@ def test_history_committed_before_a_crash_survives(tmp_path):
     store = LibraryStore(path)
     try:
         assert [e.url for e in store.history()] == ["https://x.test/crash"]
+    finally:
+        store.close()
+
+
+def test_a_quick_check_failure_is_reported(tmp_path):
+    from youmudow.services.library_store import LibraryError, _check_integrity
+
+    conn = Mock()
+    conn.execute.return_value.fetchone.return_value = ("database disk image is malformed",)
+
+    with pytest.raises(LibraryError, match="corrupt"):
+        _check_integrity(conn)
+
+
+def test_a_newer_schema_is_not_wiped(tmp_path):
+    import sqlite3
+
+    from youmudow.services.library_store import LibraryError, LibraryStore
+
+    path = tmp_path / "newer.db"
+    conn = sqlite3.connect(path)
+    conn.execute("PRAGMA user_version = 99")
+    conn.commit()
+    conn.close()
+
+    with pytest.raises(LibraryError, match="newer"):
+        LibraryStore(path)
+    assert not path.with_suffix(".db.corrupt").exists()
+
+
+def test_a_connection_that_cannot_be_opened_is_a_library_error(tmp_path, monkeypatch):
+    import sqlite3
+
+    from youmudow.services.library_store import LibraryError, LibraryStore
+
+    def explode(*_args, **_kwargs):
+        raise sqlite3.Error("cannot open")
+
+    monkeypatch.setattr("sqlite3.connect", explode)
+    with pytest.raises(LibraryError, match="could not open"):
+        LibraryStore(tmp_path / "broken.db")
+
+
+def test_scanned_files_that_vanished_are_skipped(tmp_path):
+    store = LibraryStore(tmp_path / "library.db")
+    try:
+        assert store.add_scanned_files([ScannedFile(path=tmp_path / "gone.mp3", size=10)]) == 0
+    finally:
+        store.close()
+
+
+def test_a_history_file_that_is_not_an_array_is_ignored(tmp_path):
+    store = LibraryStore(tmp_path / "library.db")
+    try:
+        legacy = tmp_path / "history.json"
+        legacy.write_text('{"not": "a list"}', encoding="utf-8")
+        assert store.import_history_json(legacy) == 0
+        legacy.write_text("{broken", encoding="utf-8")
+        assert store.import_history_json(legacy) == 0
+    finally:
+        store.close()
+
+
+def test_a_queue_file_that_is_not_an_array_is_ignored(tmp_path):
+    store = LibraryStore(tmp_path / "library.db")
+    try:
+        legacy = tmp_path / "queue.json"
+        legacy.write_text('{"not": "a list"}', encoding="utf-8")
+        assert store.import_queue_json(legacy) == 0
+        legacy.write_text("{broken", encoding="utf-8")
+        assert store.import_queue_json(legacy) == 0
     finally:
         store.close()

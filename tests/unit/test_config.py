@@ -326,3 +326,15 @@ def test_a_search_history_of_the_wrong_type_is_ignored(tmp_path):
     config = AppConfig(tmp_path / "config.json")
     config._data["search_history"] = "nope"
     assert config.get_search_history() == []
+
+
+def test_playlist_limit_tolerates_junk_in_both_directions():
+    config = AppConfig(path=Path("/tmp/unused-test-config.json"))
+    config._data["playlist_limit"] = "junk"
+    assert config.playlist_limit == 50
+
+    config._data["playlist_limit"] = "700"
+    assert config.playlist_limit == 500
+
+    config.playlist_limit = "junk"
+    assert config.playlist_limit == 50

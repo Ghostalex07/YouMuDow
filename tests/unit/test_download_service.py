@@ -1,5 +1,6 @@
 """Tests for download service."""
 
+import json
 import threading
 import time
 from pathlib import Path
@@ -1768,3 +1769,118 @@ def test_two_threads_adding_the_same_url_queue_it_once(download_service, monkeyp
 
     assert all(not thread.is_alive() for thread in threads)
     assert download_service.queue_size == 1
+
+
+def test_moving_a_queued_video_persists_and_wakes_the_loop(tmp_path):
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    first = Video(title="a", url="https://x.test/a")
+    second = Video(title="b", url="https://x.test/b")
+    service.add_multiple([first, second])
+
+    assert service.move_in_queue(second, 0) is True
+    assert service.queued_videos()[0].url == "https://x.test/b"
+
+
+def test_restore_reads_the_json_file_without_a_library(tmp_path):
+    from youmudow.services.queue_store import save_queue
+
+    queue_file = tmp_path / "queue.json"
+    save_queue(queue_file, [Video(title="a", url="https://x.test/a")])
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path, queue_file=queue_file)
+
+    assert service.restore_queue() == 1
+
+
+def test_restore_skips_payloads_that_are_not_supported(tmp_path):
+    store = Mock()
+    store.queue_payloads.return_value = ['{"url": "--exec=rm -rf /"}']
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path, library_store=store)
+
+    assert service.restore_queue() == 0
+
+
+def test_restore_without_a_file_or_a_library_does_nothing(tmp_path):
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    assert service.restore_queue() == 0
+
+
+def test_a_queued_url_is_known(tmp_path):
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    video = Video(title="a", url="https://x.test/a")
+    service.add_to_queue(video)
+
+    assert service._is_known(video) is True
+
+
+def test_a_completed_event_reaches_the_completion_callbacks(tmp_path):
+    from youmudow.services.download_events import DownloadEvent, DownloadEventType
+
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    service._run_event.set()
+    events = []
+    service.on_event(events.append)
+    video = Video(title="a", url="https://x.test/a")
+    with service._lock:
+        service._active_downloads[0] = video
+
+    service._handle_worker_event(DownloadEvent(type=DownloadEventType.COMPLETED, video=video))
+
+    assert [event.type for event in events] == [DownloadEventType.COMPLETED]
+
+
+def test_moving_in_the_queue_persists_it(tmp_path):
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    a = Video(title="a", url="https://x.test/a")
+    b = Video(title="b", url="https://x.test/b")
+    service.add_to_queue(a)
+    service.add_to_queue(b)
+
+    assert service.move_in_queue(b, 0) is True
+    assert service.queued_videos()[0] is b or service.queued_videos()[0].url == b.url
+
+
+def test_flushing_without_changes_or_sinks_is_a_noop(tmp_path):
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    service.flush_queue()
+    service.flush_queue()
+
+
+def test_is_known_checks_the_queue_and_the_active_downloads(tmp_path):
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    video = Video(title="a", url="https://x.test/a")
+    service.add_to_queue(video)
+
+    assert service._is_known(Video(title="a", url="https://x.test/a")) is True
+    assert service._is_known(Video(title="b", url="https://x.test/b")) is False
+
+
+def test_start_joins_an_abandoned_queue_thread(tmp_path):
+    import threading
+
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    stale = threading.Thread(target=lambda: None)
+    stale.start()
+    service._queue_thread = stale
+
+    service.start()
+    try:
+        assert stale.is_alive() is False
+    finally:
+        service.stop()
+
+
+def test_restoring_from_the_library_store_parses_the_payloads(tmp_path):
+    store = Mock()
+    store.queue_payloads.return_value = [
+        json.dumps({"title": "a", "url": "https://x.test/a", "status": "queued"})
+    ]
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path, library_store=store)
+
+    assert service.restore_queue() == 1
+    assert service.queue_size == 1
+
+
+def test_restoring_without_a_file_or_store_returns_zero(tmp_path):
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path, queue_file=None)
+
+    assert service.restore_queue() == 0

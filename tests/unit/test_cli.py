@@ -1115,3 +1115,140 @@ class TestSettingsSubcommands:
         assert cli.main(["settings", "list"]) == 0
         out = capsys.readouterr().out
         assert "max_retries" in out
+
+
+class TestArgumentValidators:
+    def test_a_non_numeric_positive_int_is_rejected(self):
+        with pytest.raises(SystemExit):
+            _build_parser().parse_args(["search", "x", "--limit", "many"])
+
+    def test_a_positive_int_must_be_positive(self):
+        with pytest.raises(SystemExit):
+            _build_parser().parse_args(["search", "x", "--limit", "0"])
+
+    def test_a_non_numeric_retry_count_is_rejected(self):
+        with pytest.raises(SystemExit):
+            _build_parser().parse_args(["download", "https://x.test/a", "--retries", "many"])
+
+    def test_a_retry_count_above_the_range_is_rejected(self):
+        with pytest.raises(SystemExit):
+            _build_parser().parse_args(["download", "https://x.test/a", "--retries", "6"])
+
+
+class _BatchDownloadService:
+    """The batch command only needs these three calls."""
+
+    fail_for: set[str] = set()
+
+    def set_max_concurrent(self, _value):
+        pass
+
+    def set_log_callback(self, _callback):
+        pass
+
+    def download_now(self, video, _output_dir):
+        if video.url in type(self).fail_for:
+            raise ValueError("Sign in to confirm you're not a bot")
+        video.status = DownloadStatus.DONE
+
+
+class TestDownloadBatch:
+    def _args(self, path, *extra):
+        return _build_parser().parse_args(["download", "--from-file", str(path), *extra])
+
+    def test_an_unreadable_file_is_reported(self, config, tmp_path, capsys):
+        assert cli._cmd_download_batch(self._args(tmp_path / "missing.txt"), config) == 1
+        assert "Could not read" in capsys.readouterr().err
+
+    def test_a_file_without_urls_is_rejected(self, config, tmp_path, capsys):
+        path = tmp_path / "urls.txt"
+        path.write_text("just words\n", encoding="utf-8")
+
+        assert cli._cmd_download_batch(self._args(path), config) == 1
+        assert "No usable URLs" in capsys.readouterr().err
+
+    def test_a_bot_check_suggests_cookies(self, config, tmp_path, capsys, monkeypatch):
+        path = tmp_path / "urls.txt"
+        path.write_text("https://x.test/a\n", encoding="utf-8")
+        monkeypatch.setattr(cli, "DownloadService", _BatchDownloadService)
+        monkeypatch.setattr(cli, "_open_cli_store", lambda: None)
+        monkeypatch.setattr(_BatchDownloadService, "fail_for", {"https://x.test/a"})
+
+        assert cli._cmd_download_batch(self._args(path), config) == 1
+        assert "--cookies" in capsys.readouterr().err
+
+    def test_the_json_summary_carries_the_hint(self, config, tmp_path, capsys, monkeypatch):
+        path = tmp_path / "urls.txt"
+        path.write_text("https://x.test/a\n", encoding="utf-8")
+        monkeypatch.setattr(cli, "DownloadService", _BatchDownloadService)
+        monkeypatch.setattr(cli, "_open_cli_store", lambda: None)
+        monkeypatch.setattr(_BatchDownloadService, "fail_for", {"https://x.test/a"})
+
+        assert cli._cmd_download_batch(self._args(path, "--json"), config) == 1
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["failed"] == 1
+        assert "cookies" in payload["hint"]
+
+    def test_urls_already_in_the_library_are_skipped(self, config, tmp_path, capsys, monkeypatch):
+        path = tmp_path / "urls.txt"
+        path.write_text("https://x.test/a\n", encoding="utf-8")
+        store = Mock()
+        store.has_url.return_value = True
+        monkeypatch.setattr(cli, "_open_cli_store", lambda: store)
+
+        assert cli._cmd_download_batch(self._args(path), config) == 0
+        assert "skipped 1" in capsys.readouterr().out
+
+
+class TestCliHelpers:
+    def test_a_missing_store_only_warns(self, monkeypatch, capsys):
+        monkeypatch.setattr("youmudow.bootstrap.open_library_store", lambda quiet=True: None)
+        assert cli._open_cli_store() is None
+        assert "without the download history" in capsys.readouterr().err
+
+    def test_power_off_is_skipped_without_the_flag(self, capsys):
+        cli._maybe_power_off(type("A", (), {"shutdown_when_done": False})(), 0)
+        assert capsys.readouterr().out == ""
+
+    def test_power_off_stays_up_after_a_failure(self, capsys):
+        cli._maybe_power_off(type("A", (), {"shutdown_when_done": True})(), 2)
+        assert "Staying up: 2" in capsys.readouterr().out
+
+    def test_power_off_runs_the_platform_command(self, monkeypatch, capsys):
+        started = []
+        monkeypatch.setattr("subprocess.Popen", lambda command: started.append(command))
+
+        cli._maybe_power_off(type("A", (), {"shutdown_when_done": True})(), 0)
+
+        assert started == [["systemctl", "poweroff"]]
+        assert "Shutting down" in capsys.readouterr().out
+
+    def test_a_failing_power_off_is_reported(self, monkeypatch, capsys):
+        def explode(_command):
+            raise OSError("no systemd")
+
+        monkeypatch.setattr("subprocess.Popen", explode)
+
+        cli._maybe_power_off(type("A", (), {"shutdown_when_done": True})(), 0)
+
+        assert "Could not shut down: no systemd" in capsys.readouterr().err
+
+
+class TestRecordDownload:
+    def test_nothing_is_recorded_without_a_store(self):
+        cli._record_download(None, Video(title="a", url="https://x.test/a"))
+
+    def test_nothing_is_recorded_for_a_failed_download(self):
+        store = Mock()
+        cli._record_download(store, Video(title="a", url="https://x.test/a"))
+        store.add_history.assert_not_called()
+
+    def test_a_missing_output_file_is_recorded_without_a_size(self):
+        store = Mock()
+        video = Video(title="a", url="https://x.test/a", path=Path("/nonexistent/file.mp3"))
+        video.status = DownloadStatus.DONE
+
+        cli._record_download(store, video)
+
+        entry = store.add_history.call_args.args[0]
+        assert entry.file_size_bytes == 0

@@ -1,4 +1,3 @@
-
 """The pending download queue."""
 
 from youmudow.domain.models import Video

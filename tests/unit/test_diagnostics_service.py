@@ -90,3 +90,29 @@ def test_a_missing_log_file_has_an_empty_tail(monkeypatch, tmp_path):
 
     monkeypatch.setattr(diagnostics, "CONFIG_DIR", tmp_path / "nowhere")
     assert diagnostics._log_tail() == ""
+
+
+def test_the_log_tail_hides_the_home_directory(tmp_path, monkeypatch):
+    from youmudow.app import diagnostics
+
+    log = tmp_path / diagnostics.LOG_FILE_NAME
+    log.write_text(f"line one\n{Path.home()}/Music/song.mp3\n", encoding="utf-8")
+    monkeypatch.setattr(diagnostics, "CONFIG_DIR", tmp_path)
+
+    tail = diagnostics._log_tail()
+
+    assert str(Path.home()) not in tail
+    assert "~/Music/song.mp3" in tail
+
+
+def test_the_current_config_has_every_default_key(tmp_path, monkeypatch):
+    from youmudow.app import diagnostics
+
+    monkeypatch.setattr(diagnostics, "AppConfig", lambda: _Config())
+    snapshot = diagnostics._current_config()
+    assert set(snapshot) == set(diagnostics.DEFAULT_CONFIG)
+
+
+class _Config:
+    def get(self, key, default=None):
+        return default
