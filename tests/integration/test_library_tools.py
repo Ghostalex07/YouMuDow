@@ -1,5 +1,7 @@
 from datetime import datetime
 
+from ui_pump import pump
+
 from youmudow.domain.models import HistoryEntry
 
 
@@ -99,7 +101,6 @@ def test_scanning_the_folder_finds_and_imports_stray_files(stack):
 
 
 def test_add_new_only_skips_what_is_already_downloaded(stack):
-    from conftest import pump
 
     from youmudow.domain.models import Video
 

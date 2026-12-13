@@ -149,3 +149,19 @@ def test_the_history_is_trimmed_to_its_limit(monkeypatch, tmp_path):
         )
 
     assert len(service.get_all()) == 2
+
+
+def test_removing_an_entry_that_is_not_there_is_tolerated():
+    from youmudow.domain.models import HistoryEntry
+
+    service = HistoryService()
+    entry = HistoryEntry(
+        title="x",
+        url="https://x.test/x",
+        uploader="",
+        file_format="mp3",
+        output_path="",
+        downloaded_at="2026-01-01T00:00:00",
+    )
+
+    service.remove(entry)

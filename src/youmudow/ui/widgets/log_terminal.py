@@ -27,9 +27,9 @@ _TERMINAL_SPACING = {
 
 _SYSTEM = platform.system()
 if _SYSTEM == "Windows":
-    _MONO_FONT = "Cascadia Code"
+    _MONO_FONT = "Cascadia Code"  # pragma: no cover - platform font
 elif _SYSTEM == "Darwin":
-    _MONO_FONT = "Menlo"
+    _MONO_FONT = "Menlo"  # pragma: no cover - platform font
 else:
     _MONO_FONT = "Ubuntu Mono"
 

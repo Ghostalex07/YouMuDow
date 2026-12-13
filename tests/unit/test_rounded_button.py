@@ -52,3 +52,37 @@ def test_button_variant_fill(root):
     assert secondary._fill_color == _c("surface")
     assert danger._fill_color == _c("error")
     assert ghost._fill_color is None
+
+
+def test_an_unknown_variant_is_rejected(root):
+    with pytest.raises(ValueError, match="unknown variant"):
+        RoundedButton(root, "x", variant="banana")
+
+
+def test_a_disabled_button_ignores_hovering(root):
+    b = RoundedButton(root, "Go")
+    b.set_enabled(False)
+
+    b._on_enter(None)
+    b._on_leave(None)
+
+    assert b._hovered is False
+
+
+def test_hovering_an_enabled_button_repaints_it(root):
+    b = RoundedButton(root, "Go")
+
+    b._on_enter(None)
+    assert b._hovered is True
+
+    b._on_leave(None)
+    assert b._hovered is False
+
+
+def test_clicking_runs_the_command(root):
+    calls = []
+    b = RoundedButton(root, "Go", command=lambda: calls.append(1))
+
+    b._on_click(None)
+
+    assert calls == [1]

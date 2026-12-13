@@ -146,3 +146,15 @@ def test_stopping_an_icon_that_raises_is_tolerated(monkeypatch):
 
 def test_stopping_without_an_icon_does_nothing():
     TrayIcon(lambda: None, lambda: None, lambda: None).stop()
+
+
+def test_stopping_a_secondary_icon_tolerates_a_dead_backend():
+    from unittest.mock import Mock
+
+    from youmudow.ui.tray import TrayIcon
+
+    tray = TrayIcon(on_show=lambda: None, on_quit=lambda: None, on_start_queue=lambda: None)
+    icon = Mock()
+    icon.stop.side_effect = RuntimeError("dead")
+
+    tray._stop_icon(icon)

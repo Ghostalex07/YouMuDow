@@ -3,7 +3,7 @@
 import threading
 import time
 
-from conftest import pump
+from ui_pump import pump
 
 import youmudow.app.diagnostics as diag
 

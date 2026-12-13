@@ -4,7 +4,7 @@ import time
 import tkinter as tk
 from typing import ClassVar
 
-from conftest import pump
+from ui_pump import pump
 
 from youmudow.domain.models import Video
 

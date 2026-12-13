@@ -147,3 +147,61 @@ def test_right_click_builds_the_context_menu(root, monkeypatch):
     panel._on_right_click(Mock(y=5, x_root=0, y_root=0))
 
     assert panel._tree.selection() == (item,)
+
+
+def test_an_empty_refresh_after_entries_clears_the_placeholder(root):
+    panel, controller = _panel(root, entries=[])
+    panel.refresh()
+    controller.history.get_all.return_value = [_entry()]
+
+    panel.refresh()
+
+    assert panel._tree.grid_info() != {}
+    assert panel._get_selected_entry() is None
+
+
+def test_a_destroyed_row_index_is_tolerated(root):
+    import tkinter as tk
+
+    panel, _controller = _panel(root, entries=[_entry()])
+    panel.refresh()
+    panel._tree.selection_set(panel._tree.get_children("")[0])
+    panel._tree.index = Mock(side_effect=tk.TclError("gone"))
+
+    assert panel._get_selected_entry() is None
+
+
+def test_redownloading_without_a_selection_does_nothing(root):
+    panel, _controller = _panel(root, entries=[_entry()])
+
+    panel._on_redownload(None)
+
+    panel._mw._on_search.assert_not_called()
+
+
+def test_redownloading_without_a_search_bar_still_searches(root):
+    panel, _controller = _panel(root, entries=[_entry()])
+    panel.refresh()
+    panel._tree.selection_set(panel._tree.get_children("")[0])
+
+    panel._on_redownload(None)
+
+    panel._mw._on_search.assert_called_once_with()
+    panel._mw._notebook.select.assert_called_with(0)
+
+
+def test_removing_without_a_selection_does_nothing(root):
+    panel, _controller = _panel(root, entries=[_entry()])
+
+    panel._on_remove()
+
+
+def test_right_click_on_a_row_without_an_entry_does_nothing(root):
+    from types import SimpleNamespace
+
+    panel, _controller = _panel(root, entries=[])
+    panel._tree.insert("", "end", values=("orphan",))
+    iid = panel._tree.get_children("")[0]
+    panel._tree.identify_row = Mock(return_value=iid)
+
+    panel._on_right_click(SimpleNamespace(y=1, x_root=0, y_root=0))

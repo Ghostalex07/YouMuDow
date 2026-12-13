@@ -165,3 +165,19 @@ class TestUpdateYtdlp:
                 time.sleep(0.01)
         on_success.assert_called_once_with("2026.4.1")
         on_error.assert_not_called()
+
+
+def test_a_failing_self_update_reports_the_error(monkeypatch):
+    from youmudow.services import updater_service as updater
+
+    def fake_run(args, **kwargs):
+        if args[0].endswith("yt-dlp"):
+            raise OSError("no binary")
+        raise OSError("no pip")
+
+    monkeypatch.setattr(updater, "run_capture", fake_run)
+    errors = []
+
+    updater.update_ytdlp(lambda message: None, errors.append)
+
+    assert errors and "no pip" in errors[0]

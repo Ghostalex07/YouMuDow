@@ -248,3 +248,21 @@ class TestApplyTheme:
         mgr = StyleManager(root)
         mgr.configure(DARK_COLORS)
         assert mgr.style.lookup("Modern.Treeview", "background")
+
+
+def test_a_rule_that_tcl_rejects_is_tolerated(monkeypatch):
+    import tkinter as tk
+
+    from youmudow.ui.styles import theme_apply
+
+    def boom(widget, colors):
+        raise tk.TclError("no")
+
+    monkeypatch.setitem(theme_apply._RULES, "Frame", boom)
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        theme_apply.apply_theme_colors(tk.Frame(root), object())
+    finally:
+        root.destroy()

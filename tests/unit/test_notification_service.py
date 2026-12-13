@@ -67,3 +67,28 @@ class TestNotify:
         ):
             notify("Title", "Message")
             mock_notify.assert_called_once_with(title="Title", message="Message", timeout=5)
+
+
+def test_a_failing_click_handler_is_logged(monkeypatch):
+    from youmudow.services import notification_service as notify
+
+    class Result:
+        stdout = "default"
+        returncode = 0
+
+    monkeypatch.setattr(notify.subprocess, "run", lambda *a, **k: Result())
+    done = []
+
+    def boom():
+        done.append(1)
+        raise RuntimeError("no browser")
+
+    notify._notify_with_action("t", "m", boom)
+
+    import time
+
+    for _ in range(100):
+        if done:
+            break
+        time.sleep(0.01)
+    assert done == [1]

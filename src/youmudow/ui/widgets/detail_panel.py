@@ -52,7 +52,7 @@ class DetailPanel(tk.Frame):
         self._build_info_rows()
         self._build_action_buttons()
         content_frame = main_window._main_content_frame
-        if content_frame is None:
+        if content_frame is None:  # pragma: no cover - the window builds it first
             content_frame = self
         self.queue = QueuePanel(content_frame, main_window)
 

@@ -458,7 +458,7 @@ class OptionsPanel:
                 self._profile_var.set(saved_profile)
             elif current_profiles:
                 self._profile_var.set(current_profiles[0])
-            else:
+            else:  # pragma: no cover - the list always holds at least "Default"
                 self._profile_var.set("Default")
 
         if self._retry_btn.winfo_ismapped():
@@ -500,7 +500,7 @@ class OptionsPanel:
             self._profile_var.set(saved_profile)
         elif current_profiles:
             self._profile_var.set(current_profiles[0])
-        else:
+        else:  # pragma: no cover - the list always holds at least "Default"
             self._profile_var.set("Default")
 
         self._rate_limit_var.set(config.get("rate_limit", ""))

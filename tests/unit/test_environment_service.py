@@ -219,3 +219,17 @@ class TestYoutubeEnvironmentStatus:
             ),
         ):
             assert youtube_environment_status() == status
+
+
+def test_a_failing_pip_process_reports_the_error(monkeypatch):
+    from youmudow.services import environment_service as env
+
+    monkeypatch.setattr(env, "clear_ytdlp_cache", lambda: True)
+    monkeypatch.setattr(
+        env, "run_capture", lambda *a, **k: (_ for _ in ()).throw(OSError("no pip"))
+    )
+    errors = []
+
+    env.repair_youtube_environment(lambda message: None, errors.append)
+
+    assert errors and "no pip" in errors[0]

@@ -62,3 +62,35 @@ def test_register_reports_a_broken_extension(monkeypatch):
     widget.drop_target_register.side_effect = RuntimeError("no tkdnd")
 
     assert register_drop_target(widget, Mock()) is False
+
+
+def test_create_root_falls_back_without_tkinterdnd2(monkeypatch):
+    import tkinter as tk
+
+    from youmudow.ui import dnd
+
+    monkeypatch.setitem(sys.modules, "tkinterdnd2", None)
+    root = dnd.create_root()
+
+    assert isinstance(root, tk.Tk)
+    root.destroy()
+
+
+def test_create_root_falls_back_when_the_extension_fails(monkeypatch):
+    import tkinter as tk
+
+    from youmudow.ui import dnd
+
+    fake = ModuleType("tkinterdnd2")
+
+    class Broken:
+        @staticmethod
+        def Tk():
+            raise RuntimeError("library missing")
+
+    fake.TkinterDnD = Broken  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "tkinterdnd2", fake)
+    root = dnd.create_root()
+
+    assert isinstance(root, tk.Tk)
+    root.destroy()

@@ -582,7 +582,7 @@ def _describe_plan(args: argparse.Namespace, options: DownloadOptions, output_di
     if args.from_file:
         try:
             text = Path(args.from_file).read_text(encoding="utf-8")
-        except OSError as exc:
+        except OSError as exc:  # pragma: no cover - the batch reader opens it first
             print(f"Could not read {args.from_file}: {exc}", file=sys.stderr)
             return 1
         urls = parse_url_list(text)
@@ -761,13 +761,16 @@ def _cmd_settings(args: argparse.Namespace, config: AppConfig) -> int:
 def _queue_add(store: LibraryStore, args: argparse.Namespace) -> int:
     from youmudow.services.queue_store import video_to_dict
 
-    payloads = store.queue_payloads()
+    payloads: list[str] = []
     known: set[str] = set()
-    for payload in payloads:
+    for payload in store.queue_payloads():
         try:
             known.add(str(json.loads(payload).get("url", "")))
         except (ValueError, TypeError):
+            # A corrupt entry must not stop the queue from growing (or crash
+            # when the rewritten queue is stored: replace_queue re-parses it).
             continue
+        payloads.append(payload)
 
     queued = 0
     rejected: list[str] = []
@@ -879,5 +882,5 @@ def main(argv: list[str] | None = None) -> int:
         shutdown_all()
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover - process entry point
     sys.exit(main())

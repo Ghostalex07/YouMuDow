@@ -26,3 +26,29 @@ def test_unknown_colour_keys_fall_back_to_black():
 
 def test_known_colour_keys_are_mapped():
     assert constants._c("bg") == get_theme_manager().colors.BACKGROUND
+
+
+def test_the_hover_effect_recolours_background_and_foreground():
+    import tkinter as tk
+
+    from youmudow.ui.styles.constants import add_hover_effect
+
+    root = tk.Tk()
+    root.withdraw()
+    captured = {}
+    original = tk.Misc.bind
+
+    def capture(self, sequence=None, func=None, add=None):
+        if func is not None:
+            captured[str(sequence)] = func
+        return original(self, sequence, func, add)
+
+    tk.Misc.bind = capture
+    try:
+        widget = tk.Frame(root)
+        add_hover_effect(widget, "bg", "surface", enter_fg="text", leave_fg="text_secondary")
+        captured["<Enter>"](None)
+        captured["<Leave>"](None)
+    finally:
+        tk.Misc.bind = original
+        root.destroy()

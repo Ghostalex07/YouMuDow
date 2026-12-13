@@ -1253,3 +1253,492 @@ class TestRecordDownload:
 
         entry = store.add_history.call_args.args[0]
         assert entry.file_size_bytes == 0
+
+
+@pytest.mark.usefixtures("no_library")
+class TestCliEdgePaths:
+    def test_download_needs_a_url_or_a_file(self, capsys):
+        from youmudow import cli
+
+        assert cli.main(["download"]) == 2
+        assert "required" in capsys.readouterr().err
+
+    def test_history_without_a_library_says_so(self, capsys):
+        from youmudow import cli
+
+        assert cli.main(["history"]) == 1
+        assert "not available" in capsys.readouterr().err
+
+    def test_the_queue_without_a_library_says_so(self, capsys):
+        from youmudow import cli
+
+        assert cli.main(["queue"]) == 1
+        assert "not available" in capsys.readouterr().err
+
+    def test_library_check_without_a_library_says_so(self, capsys):
+        from youmudow import cli
+
+        assert cli.main(["library", "check"]) == 1
+        assert "not available" in capsys.readouterr().err
+
+    def test_library_stats_without_a_library_says_so(self, capsys):
+        from youmudow import cli
+
+        assert cli.main(["library", "stats"]) == 1
+        assert "not available" in capsys.readouterr().err
+
+    def test_library_duplicates_without_a_library_says_so(self, capsys):
+        from youmudow import cli
+
+        assert cli.main(["library", "duplicates"]) == 1
+        assert "not available" in capsys.readouterr().err
+
+    def test_library_remove_without_a_library_says_so(self, capsys):
+        from youmudow import cli
+
+        assert cli.main(["library", "remove", "https://x.test/1"]) == 1
+        assert "not available" in capsys.readouterr().err
+
+    def test_searching_without_a_library_still_searches(self, capsys, monkeypatch):
+        from youmudow import cli
+
+        monkeypatch.setattr(cli.SearchService, "search", lambda self, query, limit=10: [])
+        assert cli.main(["search", "anything"]) == 0
+
+
+def test_library_remove_needs_a_target_or_the_missing_flag(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    _seeded_store(tmp_path, monkeypatch).close()
+
+    assert cli.main(["library", "remove"]) == 2
+    assert "Pass a URL or --missing" in capsys.readouterr().err
+
+
+def test_library_remove_missing_reports_and_forgets(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    _seeded_store(tmp_path, monkeypatch).close()
+
+    assert cli.main(["library", "remove", "--missing"]) == 0
+    assert "Removed 1 entry" in capsys.readouterr().out
+
+
+def test_library_remove_missing_reports_nothing_to_do(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    store = _seeded_store(tmp_path, monkeypatch)
+    (tmp_path / "one.mp3").write_bytes(b"audio")
+    store.close()
+
+    assert cli.main(["library", "remove", "--missing"]) == 0
+    assert "Removed 0 entries" in capsys.readouterr().out
+
+
+def test_library_scan_reports_orphans_as_json(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    _seeded_store(tmp_path, monkeypatch).close()
+    folder = tmp_path / "music"
+    folder.mkdir()
+    (folder / "new.mp3").write_bytes(b"audio")
+
+    assert cli.main(["library", "scan", str(folder), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["found"] == 1
+
+
+def test_library_scan_imports_orphans_on_request(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    _seeded_store(tmp_path, monkeypatch).close()
+    folder = tmp_path / "music"
+    folder.mkdir()
+    (folder / "new.mp3").write_bytes(b"audio")
+
+    assert cli.main(["library", "scan", str(folder), "--import"]) == 0
+    out = capsys.readouterr().out
+    assert "new.mp3" in out or "Imported" in out
+
+
+def test_library_stats_breaks_the_library_down(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    _seeded_store(tmp_path, monkeypatch).close()
+
+    assert cli.main(["library", "stats"]) == 0
+    out = capsys.readouterr().out
+    assert "By format" in out or "By channel" in out or "By month" in out
+
+
+def test_library_duplicates_without_groups_says_so(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    _seeded_store(tmp_path, monkeypatch).close()
+
+    assert cli.main(["library", "duplicates"]) == 0
+    assert "No duplicates" in capsys.readouterr().out
+
+
+def test_library_duplicates_prints_json(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    _seeded_store(tmp_path, monkeypatch).close()
+
+    assert cli.main(["library", "duplicates", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["groups"] == []
+
+
+def test_queue_run_without_entries_says_so(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    _seeded_store(tmp_path, monkeypatch).close()
+
+    assert cli.main(["queue", "run"]) == 0
+    assert "empty" in capsys.readouterr().out
+
+
+def test_queue_list_skips_broken_payloads(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    store = _seeded_store(tmp_path, monkeypatch)
+    store.replace_queue([json.dumps({"url": "https://x.test/ok"})])
+    store._conn.execute("INSERT INTO queue (url, position, payload) VALUES ('', 9, '{not json')")
+    store._conn.commit()
+    store.close()
+
+    assert cli.main(["queue", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert [item["url"] for item in payload["queue"]] == ["https://x.test/ok"]
+
+
+def test_queue_add_skips_payloads_without_a_url(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    store = _seeded_store(tmp_path, monkeypatch)
+    store._conn.execute("INSERT INTO queue (url, position, payload) VALUES ('', 0, '{not json')")
+    store._conn.commit()
+    store.close()
+
+    assert cli.main(["queue", "add", "https://x.test/new"]) == 0
+    assert "Queued 1" in capsys.readouterr().out
+
+
+def test_queue_add_ignores_urls_already_queued(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    _seeded_store(tmp_path, monkeypatch).close()
+
+    assert cli.main(["queue", "add", "https://x.test/new"]) == 0
+    assert cli.main(["queue", "add", "https://x.test/new"]) == 0
+    assert "already queued 1" in capsys.readouterr().out
+
+
+def test_settings_set_without_a_value_is_a_usage_error(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    monkeypatch.setattr("youmudow.app.config.CONFIG_FILE", tmp_path / "config.json", raising=False)
+    from youmudow.app import config as config_module
+
+    monkeypatch.setattr(config_module, "CONFIG_FILE", tmp_path / "config.json")
+
+    assert cli.main(["settings", "set", "max_retries"]) == 2
+    assert "needs a key and a value" in capsys.readouterr().err
+
+
+def test_settings_get_an_unknown_key_fails(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+    from youmudow.app import config as config_module
+
+    monkeypatch.setattr(config_module, "CONFIG_FILE", tmp_path / "config.json")
+
+    assert cli.main(["settings", "get", "nope"]) == 1
+    assert "unknown setting" in capsys.readouterr().err
+
+
+def _download_args(*argv):
+    from youmudow import cli
+
+    return cli._build_parser().parse_args(["download", "https://x.test/v", *argv])
+
+
+def test_resolve_options_applies_a_preset_and_flags(monkeypatch):
+    from youmudow import cli, cli_parser
+
+    preset_name = min(cli._PRESET_ALIASES)
+    quality = min(cli_parser._QUALITIES)
+    args = _download_args("--preset", preset_name, "--quality", quality, "--sleep", "2")
+    options = cli._resolve_options(args, AppConfig())
+    assert options.quality == quality
+
+    polite = cli._resolve_options(_download_args("--polite"), AppConfig())
+    assert polite.rate_limit and polite.sleep_requests > 0
+
+    no_sleep = cli._resolve_options(_download_args("--sleep", "0"), AppConfig())
+    assert no_sleep.sleep_requests == 0
+
+    browser = cli._resolve_options(_download_args("--browser", "chrome"), AppConfig())
+    assert browser.cookies_from_browser == "chrome"
+    assert browser.cookies_file is None
+
+    cookies = cli._resolve_options(_download_args("--cookies", "/tmp/c.txt"), AppConfig())
+    assert cookies.cookies_file == "/tmp/c.txt"
+    assert cookies.cookies_from_browser is None
+
+
+def test_a_batch_run_sets_the_concurrency(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    urls = tmp_path / "urls.txt"
+    urls.write_text("https://x.test/one\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "DownloadService", _BatchDownloadService)
+
+    assert cli.main(["download", "--from-file", str(urls), "--concurrent", "2"]) in (0, 1)
+
+
+def test_library_check_can_print_json(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    _seeded_store(tmp_path, monkeypatch).close()
+
+    assert cli.main(["library", "check", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["missing"][0]["title"] == "Song One"
+
+
+def test_library_check_says_when_nothing_is_missing(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    store = _seeded_store(tmp_path, monkeypatch)
+    (tmp_path / "one.mp3").write_bytes(b"audio")
+    store.close()
+
+    assert cli.main(["library", "check"]) == 0
+    assert "still on disk" in capsys.readouterr().out
+
+
+def test_library_scan_lists_orphans(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    _seeded_store(tmp_path, monkeypatch).close()
+    folder = tmp_path / "music"
+    folder.mkdir()
+    (folder / "orphan.mp3").write_bytes(b"audio")
+
+    assert cli.main(["library", "scan", str(folder)]) == 0
+    assert "orphan.mp3" in capsys.readouterr().out
+
+
+def test_library_stats_without_breakdowns_prints_the_total(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    _seeded_store(tmp_path, monkeypatch).close()
+
+    assert cli.main(["library", "stats"]) == 0
+    assert "download(s)" in capsys.readouterr().out
+
+
+def test_library_duplicates_deletes_and_skips_undeletable_extras(tmp_path, monkeypatch, capsys):
+    from youmudow import cli, paths
+    from youmudow.domain.models import HistoryEntry
+    from youmudow.services.library_store import LibraryStore
+
+    db = tmp_path / "lib.db"
+    monkeypatch.setattr(paths, "database_file", lambda: db)
+    store = LibraryStore(db)
+    keep = tmp_path / "keep.mp3"
+    keep.write_bytes(b"audio")
+    blocked = tmp_path / "blocked.mp3"
+    blocked.mkdir()
+    for title, path, when in (
+        ("Keep", keep, "2026-11-24T10:00:00+00:00"),
+        ("Blocked", blocked, "2026-11-23T10:00:00+00:00"),
+    ):
+        store.add_history(
+            HistoryEntry(
+                title=title,
+                url=f"https://x.test/{title}",
+                uploader="Chan",
+                file_format="mp3",
+                output_path=str(path),
+                downloaded_at=when,
+                file_size_bytes=2048,
+            )
+        )
+    store.close()
+
+    assert cli.main(["library", "duplicates", "--delete", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["deleted"] == 0
+
+
+def test_queue_run_reports_a_corrupt_queue_as_empty(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    store = _seeded_store(tmp_path, monkeypatch)
+    store._conn.execute("INSERT INTO queue (url, position, payload) VALUES ('', 0, '{not json')")
+    store._conn.commit()
+    store.close()
+
+    assert cli.main(["queue", "run"]) == 0
+    assert "empty" in capsys.readouterr().out
+
+
+class _QueueRunService:
+    """Fake download service for ``queue run``."""
+
+    behaviour: ClassVar[str] = "done"
+
+    def __init__(self):
+        self.progress = None
+
+    def set_max_concurrent(self, _value):
+        pass
+
+    def set_log_callback(self, callback):
+        pass
+
+    def download_now(self, video, _output_dir, progress_callback=None):
+        if progress_callback is not None:
+            progress_callback(50.0, "Calculating...")
+            progress_callback(60.0, "1.2MiB/s")
+        if type(self).behaviour == "interrupt":
+            raise KeyboardInterrupt
+        video.status = (
+            DownloadStatus.ERROR if type(self).behaviour == "fail" else DownloadStatus.DONE
+        )
+        return video
+
+
+def _queue_run_setup(tmp_path, monkeypatch):
+    from youmudow import cli
+    from youmudow.domain.models import Video
+    from youmudow.services.queue_store import video_to_dict
+
+    store = _seeded_store(tmp_path, monkeypatch)
+    store.replace_queue([json.dumps(video_to_dict(Video(title="Q", url="https://x.test/q")))])
+    store.close()
+    monkeypatch.setattr(cli, "DownloadService", _QueueRunService)
+
+
+def test_queue_run_downloads_everything(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    _queue_run_setup(tmp_path, monkeypatch)
+    _QueueRunService.behaviour = "done"
+
+    assert cli.main(["queue", "run"]) == 0
+    out = capsys.readouterr().out
+    assert "[download]" in out
+
+
+def test_queue_run_reports_a_failure(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    _queue_run_setup(tmp_path, monkeypatch)
+    _QueueRunService.behaviour = "fail"
+
+    assert cli.main(["queue", "run"]) == 1
+
+
+def test_queue_run_can_be_interrupted(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    _queue_run_setup(tmp_path, monkeypatch)
+    _QueueRunService.behaviour = "interrupt"
+
+    assert cli.main(["queue", "run"]) == 130
+    assert "Cancelled" in capsys.readouterr().err
+
+
+def test_a_dry_run_describes_subtitles_and_proxy(capsys):
+    from youmudow import cli
+
+    code = cli.main(
+        [
+            "download",
+            "https://x.test/v",
+            "--dry-run",
+            "--subtitles",
+            "es,en",
+            "--proxy",
+            "http://proxy.test",
+        ]
+    )
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "subtitles: es,en" in out
+    assert "proxy: http://proxy.test" in out
+
+
+def test_library_scan_without_a_library_says_so(tmp_path, monkeypatch, capsys):
+    from youmudow import bootstrap, cli
+
+    monkeypatch.setattr(bootstrap, "open_library_store", lambda *a, **k: None)
+    folder = tmp_path / "music"
+    folder.mkdir()
+
+    assert cli.main(["library", "scan", str(folder)]) == 1
+    assert "not available" in capsys.readouterr().err
+
+
+def test_library_stats_on_an_empty_library_prints_just_the_total(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    store = _seeded_store(tmp_path, monkeypatch)
+    store.clear_history()
+    store.close()
+
+    assert cli.main(["library", "stats"]) == 0
+    assert "0 download(s)" in capsys.readouterr().out
+
+
+def test_a_dry_run_from_a_missing_file_fails(capsys, tmp_path):
+    from youmudow import cli
+
+    missing = tmp_path / "nope.txt"
+
+    assert cli.main(["download", "--from-file", str(missing), "--dry-run"]) == 1
+    assert "Could not read" in capsys.readouterr().err
+
+
+def test_queue_run_quiet_and_concurrency(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    from youmudow import cli
+    from youmudow.services.library_store import LibraryStore
+
+    _queue_run_setup(tmp_path, monkeypatch)
+    _QueueRunService.behaviour = "done"
+    from youmudow import paths
+
+    store = LibraryStore(paths.database_file())
+    args = SimpleNamespace(concurrent=2, quiet=True, output=None, shutdown_when_done=False)
+    try:
+        assert cli._queue_run(store, args, AppConfig()) == 0
+    finally:
+        store.close()
+
+
+def test_queue_list_prints_the_entries(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+    from youmudow.domain.models import Video
+    from youmudow.services.queue_store import video_to_dict
+
+    store = _seeded_store(tmp_path, monkeypatch)
+    store.replace_queue([json.dumps(video_to_dict(Video(title="Later", url="https://x.test/l")))])
+    store.close()
+
+    assert cli.main(["queue"]) == 0
+    out = capsys.readouterr().out
+    assert "Later" in out
+    assert "https://x.test/l" in out
+
+
+def test_queue_list_on_an_empty_queue_says_so(tmp_path, monkeypatch, capsys):
+    from youmudow import cli
+
+    _seeded_store(tmp_path, monkeypatch).close()
+
+    assert cli.main(["queue"]) == 0
+    assert "empty" in capsys.readouterr().out

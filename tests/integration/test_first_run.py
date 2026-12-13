@@ -1,6 +1,6 @@
 """What a first-time user sees when the window opens."""
 
-from conftest import pump
+from ui_pump import pump
 
 from youmudow.domain.models import Video
 
