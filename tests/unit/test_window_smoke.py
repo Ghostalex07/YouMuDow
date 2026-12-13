@@ -663,7 +663,7 @@ def test_starting_the_queue_reports_and_delegates(main_window):
 def test_opening_the_output_folder_falls_back_to_the_path(main_window, monkeypatch):
     window, controller = main_window
     controller.get_output_path.return_value = "/music"
-    monkeypatch.setattr("youmudow.ui.window.open_output_folder", lambda path: False)
+    monkeypatch.setattr("youmudow.ui.window_commands.open_output_folder", lambda path: False)
 
     window._on_open_folder()
 
@@ -672,7 +672,7 @@ def test_opening_the_output_folder_falls_back_to_the_path(main_window, monkeypat
 
 def test_choosing_an_output_folder_updates_the_controller(main_window, monkeypatch):
     window, controller = main_window
-    monkeypatch.setattr("youmudow.ui.window.choose_output_folder", lambda: "/new/music")
+    monkeypatch.setattr("youmudow.ui.window_commands.choose_output_folder", lambda: "/new/music")
 
     window._on_set_output()
 
@@ -684,7 +684,9 @@ def test_choosing_an_output_folder_updates_the_controller(main_window, monkeypat
 def test_exporting_logs_without_a_terminal_does_nothing(main_window, monkeypatch):
     window, _controller = main_window
     called = []
-    monkeypatch.setattr("youmudow.ui.window.export_logs", lambda *args: called.append(args))
+    monkeypatch.setattr(
+        "youmudow.ui.window_commands.export_logs", lambda *args: called.append(args)
+    )
     window._log_terminal = None
 
     window._on_export_logs()
@@ -705,7 +707,7 @@ def test_declining_the_duplicate_cleanup_deletes_nothing(main_window, monkeypatc
     window, controller = main_window
     group = Mock(reclaim_bytes=2048, extras=[object(), object()])
     controller.find_duplicates.return_value = [group]
-    monkeypatch.setattr("youmudow.ui.window.messagebox.askyesno", lambda *a, **k: False)
+    monkeypatch.setattr("youmudow.ui.window_commands.messagebox.askyesno", lambda *a, **k: False)
 
     window._on_find_duplicates()
 
@@ -717,7 +719,7 @@ def test_accepting_the_duplicate_cleanup_deletes_and_reports(main_window, monkey
     group = Mock(reclaim_bytes=2048, extras=[object()])
     controller.find_duplicates.return_value = [group]
     controller.delete_duplicates.return_value = (1, 2048)
-    monkeypatch.setattr("youmudow.ui.window.messagebox.askyesno", lambda *a, **k: True)
+    monkeypatch.setattr("youmudow.ui.window_commands.messagebox.askyesno", lambda *a, **k: True)
 
     window._on_find_duplicates()
 

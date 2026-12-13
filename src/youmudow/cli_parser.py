@@ -339,7 +339,20 @@ def build_parser() -> argparse.ArgumentParser:
     update = subparsers.add_parser("update", help="check for a newer YouMuDow release")
     update.set_defaults(func=cli._cmd_update)
 
-    settings = subparsers.add_parser("settings", help="read or change configuration values")
+    settings = subparsers.add_parser(
+        "settings",
+        help="read or change configuration values",
+        description="Read or change configuration values. Examples: "
+        "`settings get output_path`, `settings set max_retries 3`, `settings list`.",
+    )
+    settings.add_argument(
+        "settings_command",
+        nargs="?",
+        choices=("get", "set", "list"),
+        help="action to perform: get KEY, set KEY VALUE or list",
+    )
+    settings.add_argument("key", nargs="?", help="setting name (used by get and set)")
+    settings.add_argument("value", nargs="?", help="value to store (used by set)")
     settings.add_argument(
         "--set",
         dest="assignments",

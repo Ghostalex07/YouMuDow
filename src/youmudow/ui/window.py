@@ -12,8 +12,7 @@ import subprocess
 import tkinter as tk
 import webbrowser
 from collections.abc import Callable
-from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import ttk
 from typing import TYPE_CHECKING, Any
 
 from youmudow import __version__
@@ -25,12 +24,8 @@ from youmudow.domain.power import poweroff_command
 from youmudow.domain.sizes import format_size
 from youmudow.domain.storage import free_bytes, has_room_for
 from youmudow.i18n import t
-from youmudow.paths import cache_dir
-from youmudow.services.folder_scan import ScannedFile
 from youmudow.services.thumbnail_cache import ThumbnailCache
 from youmudow.services.thumbnail_loader import ThumbnailLoader
-from youmudow.services.thumbnail_service import ThumbnailService
-from youmudow.ui.actions import choose_output_folder, export_logs, open_output_folder
 from youmudow.ui.dnd import create_root, register_drop_target
 from youmudow.ui.protocols import (
     AppControllerProtocol,
@@ -41,18 +36,9 @@ from youmudow.ui.protocols import (
     SearchBarLike,
     StatusBarLike,
 )
-from youmudow.ui.startup_checks import (
-    check_clipboard,
-    check_ytdlp,
-    install_ytdlp_update,
-    repair_environment,
-    show_about,
-    show_ytdlp_version,
-)
-from youmudow.ui.styles.constants import FONT, SPACING, _c, apply_font_scale
+from youmudow.ui.styles.constants import _c, apply_font_scale
 from youmudow.ui.styles.styles import apply_theme
 from youmudow.ui.styles.theme import ThemeName, get_theme_manager
-from youmudow.ui.styles.theme_apply import apply_theme_colors
 from youmudow.ui.tray import TrayIcon
 from youmudow.ui.typed import readonly_property
 from youmudow.ui.widgets.detail_panel import DetailPanel
@@ -60,10 +46,11 @@ from youmudow.ui.widgets.guide_panel import GuidePanel
 from youmudow.ui.widgets.history_panel import HistoryPanel
 from youmudow.ui.widgets.library_panel import LibraryPanel
 from youmudow.ui.widgets.log_terminal import LogTerminal
-from youmudow.ui.widgets.results_cards import ResultsCards
 from youmudow.ui.widgets.search_bar import SearchBar
 from youmudow.ui.widgets.status_bar import StatusBar
 from youmudow.ui.window_actions import WindowActions
+from youmudow.ui.window_commands import WindowCommandsMixin
+from youmudow.ui.window_layout import WindowLayoutMixin
 from youmudow.ui.window_lifecycle import WindowLifecycle
 from youmudow.ui.window_menu import WindowMenu
 from youmudow.ui.window_search import WindowSearch
@@ -76,7 +63,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class MainWindow(MainWindowProtocol):
+class MainWindow(WindowLayoutMixin, WindowCommandsMixin, MainWindowProtocol):
     # Created by WindowMenu.create() during UI setup, before anything reads them.
     _debug_var: tk.BooleanVar
     _tray_var: tk.BooleanVar
@@ -206,115 +193,6 @@ class MainWindow(MainWindowProtocol):
     # ------------------------------------------------------------------
     # Layout
     # ------------------------------------------------------------------
-
-    def _setup_ui(self) -> None:
-        self._tk_root.columnconfigure(0, weight=1)
-        self._tk_root.rowconfigure(0, weight=1)
-
-        notebook = ttk.Notebook(self._tk_root, style="Modern.TNotebook")
-        notebook.grid(row=0, column=0, sticky="nsew", padx=0, pady=0)
-        self._notebook_widget = notebook
-
-        self._main_tab = tk.Frame(notebook, bg=_c("bg"))
-        notebook.add(self._main_tab, text="  Search  ")
-
-        self._history_tab = tk.Frame(notebook, bg=_c("bg"))
-        notebook.add(self._history_tab, text="  History  ")
-
-        self._library_tab = tk.Frame(notebook, bg=_c("bg"))
-        notebook.add(self._library_tab, text="  Library  ")
-
-        self._main_tab.columnconfigure(0, weight=1)
-        self._main_tab.rowconfigure(0, weight=1)
-
-        self._paned_window = ttk.PanedWindow(self._main_tab, orient=tk.VERTICAL)
-        self._paned_window.grid(row=0, column=0, columnspan=2, sticky="nsew")
-
-        self._create_main_content()
-        self._create_log_panel()
-        self._create_menu()
-
-        # The panels stay unbuilt (see __init__) until a tab is first opened:
-        # constructing both costs ~25 ms of startup for tabs many runs never open.
-
-        notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
-        self._tk_root.bind("<F1>", lambda _event: self._open_guide_tab())
-
-        self._update_debug_visibility()
-
-    def _create_main_content(self) -> None:
-        paned_window = self._paned_window
-        if paned_window is None:
-            return
-        main_frame = tk.Frame(paned_window, bg=_c("bg"))
-        self._main_content_frame_impl = main_frame
-        paned_window.add(main_frame, weight=3)
-
-        main_frame.columnconfigure(0, weight=3)
-        main_frame.columnconfigure(1, weight=2)
-        main_frame.rowconfigure(1, weight=1)
-        main_frame.rowconfigure(2, weight=0)
-
-        self._search_bar_impl = SearchBar(main_frame, self)
-        self._thumbnail_cache = ThumbnailCache(cache_dir())
-        self._formats_after_id: str | None = None
-        self._thumbnail_loader = ThumbnailLoader(
-            self._tk_root, self._thumbnail_cache, ThumbnailService()
-        )
-        self._results_cards_impl = ResultsCards(
-            main_frame,
-            self._controller.state,
-            self._thumbnail_loader,
-            on_select=self._on_result_select,
-            on_double_click=self._on_download_now,
-            on_open_in_browser=self._on_open_in_browser,
-        )
-        self._detail_panel_widget = DetailPanel(
-            main_frame, self, thumbnail_loader=self._thumbnail_loader
-        )
-        results_cards = self._results_cards
-        if results_cards is not None:
-            results_cards.show_welcome(self._paste_from_clipboard)
-        self._update_button_states()
-        self._status_bar_impl = StatusBar(self._main_tab, self)
-
-        history = self._config.get_search_history() if self._config else []
-        if history:
-            self._search_bar_impl.update_history(history)
-
-    def _create_log_panel(self) -> None:
-        self._log_frame = tk.Frame(self._paned_window, bg=_c("bg"))
-        label = tk.Label(
-            self._log_frame,
-            text="  OUTPUT",
-            bg=_c("bg"),
-            fg=_c("text_secondary"),
-            font=FONT["label"],
-            anchor="w",
-        )
-        label.pack(fill="x", pady=(SPACING["sm"], SPACING["xs"]))
-        log_container = tk.Frame(self._log_frame, bg=_c("bg"))
-        log_container.pack(fill="both", expand=True, padx=SPACING["sm"], pady=(0, SPACING["sm"]))
-        self._log_terminal = LogTerminal(log_container)
-        self._log_terminal.pack(fill="both", expand=True)
-
-    def _create_menu(self) -> None:
-        self._menu.create()
-
-    def _on_set_language(self, code: str) -> None:
-        self._menu.set_language(code)
-
-    def _on_download_update(self) -> None:
-        self._menu.download_update()
-
-    def _on_update_available(self, info: object) -> None:
-        self._menu.update_available(info)
-
-    def _check_updates_on_start(self) -> None:
-        self._menu.check_updates_on_start()
-
-    def _update_debug_visibility(self) -> None:
-        self._menu.update_debug_visibility()
 
     # ------------------------------------------------------------------
     # Wiring
@@ -486,29 +364,6 @@ class MainWindow(MainWindowProtocol):
         """Tell the user the app is closing before the services wind down."""
         self._set_status(t("Closing application..."))
 
-    def show_closing_overlay(self) -> None:
-        """Cover the window while a slow shutdown finishes.
-
-        The overlay blocks clicks on the widgets underneath, so nothing can be
-        queued while the download service and the store are closing.
-        """
-        if self._closing_overlay is not None:
-            return
-        try:
-            overlay = tk.Frame(self._tk_root, bg=_c("bg"))
-            tk.Label(
-                overlay,
-                text=t("Closing application..."),
-                bg=_c("bg"),
-                fg=_c("text"),
-            ).place(relx=0.5, rely=0.5, anchor="center")
-            overlay.place(relwidth=1, relheight=1)
-            overlay.lift()
-        except tk.TclError:
-            logger.debug("Could not show the closing overlay")
-            return
-        self._closing_overlay = overlay
-
     def _update_button_states(self) -> None:
         search_bar = self._search_bar
         detail_panel = self._detail_panel_widget
@@ -561,45 +416,6 @@ class MainWindow(MainWindowProtocol):
             return
         search_bar.search_var.set(urls[0])
         self._on_search()
-
-    def _on_scan_folder(self) -> list[ScannedFile]:
-        return self._actions.scan_folder()
-
-    def _on_import_files(self, files: list[ScannedFile]) -> int:
-        return self._actions.import_files(files)
-
-    def _on_check_library(self) -> list[str]:
-        return self._actions.check_library()
-
-    def _on_find_duplicates(self) -> None:
-        groups = self._controller.find_duplicates()
-        if not groups:
-            self._set_status(t("No duplicates found"))
-            return
-        total = sum(group.reclaim_bytes for group in groups)
-        extras = sum(len(group.extras) for group in groups)
-        if not messagebox.askyesno(
-            t("Find duplicates"),
-            t(
-                "Delete {count} duplicate file(s) to free {size}?",
-                count=extras,
-                size=format_size(total),
-            ),
-        ):
-            return
-        deleted, freed = self._controller.delete_duplicates(groups)
-        self._set_status(
-            t("Deleted {count} file(s), freed {size}", count=deleted, size=format_size(freed))
-        )
-
-    def _on_requeue_missing(self) -> int:
-        return self._actions.requeue_missing()
-
-    def _import_urls_text(self, text: str) -> int:
-        return self._actions.import_urls_text(text)
-
-    def _on_import_urls(self) -> None:
-        self._actions.import_urls()
 
     def _on_open_in_browser(self, url: str) -> None:
         webbrowser.open(url)
@@ -755,50 +571,6 @@ class MainWindow(MainWindowProtocol):
     # Startup and maintenance actions
     # ------------------------------------------------------------------
 
-    def _check_clipboard_on_start(self) -> None:
-        search_bar = self._search_bar
-        if search_bar is not None:
-            check_clipboard(self._tk_root, search_bar.search_var.set)
-
-    def _check_ytdlp_on_start(self) -> None:
-        check_ytdlp(self._schedule, self._set_status)
-
-    def _on_repair_youtube(self) -> None:
-        repair_environment(self._schedule, self._set_status)
-
-    def _on_update_ytdlp(self) -> None:
-        install_ytdlp_update(self._schedule, self._set_status)
-
-    def _on_show_ytdlp_version(self) -> None:
-        show_ytdlp_version(self._schedule, self._set_status)
-
-    def _on_about(self) -> None:
-        show_about(self._schedule, self._set_status)
-
-    def _on_export_logs(self) -> None:
-        if not self._log_terminal:
-            return
-        export_logs(self._log_terminal, self._set_status)
-
-    def _on_clear_thumbnail_cache(self) -> None:
-        """Drop the on-disk and in-memory thumbnails from the File menu."""
-        cache = self._thumbnail_cache
-        if cache is None:
-            return
-        cache.clear()
-        self._set_status(t("Thumbnail cache cleared"))
-
-    def _on_open_folder(self) -> None:
-        path = self._controller.get_output_path()
-        if not open_output_folder(path):
-            self._set_status(t("Output: {path}", path=path))
-
-    def _on_set_output(self) -> None:
-        folder = choose_output_folder()
-        if folder:
-            self._controller.set_output_path(Path(folder))
-            self._set_status(t("Output: {path}", path=folder))
-
     # ------------------------------------------------------------------
     # Downloads and queue
     # ------------------------------------------------------------------
@@ -911,20 +683,6 @@ class MainWindow(MainWindowProtocol):
             self._config.set("high_contrast", enabled)
             self._config.save()
         self._set_status(t("High contrast on") if enabled else t("High contrast off"))
-
-    def _apply_theme_colors(self) -> None:
-        colors = self._theme_manager.colors
-        self._tk_root.configure(bg=colors.BACKGROUND)
-        apply_theme(self._tk_root, colors)
-        menubar = self._menubar
-        if menubar is not None:
-            apply_theme_colors(menubar, colors)
-        status_bar = self._status_bar
-        if status_bar is not None:
-            try:
-                status_bar.set_progress_color(colors.PRIMARY)
-            except tk.TclError:
-                pass
 
     # ------------------------------------------------------------------
     # Settings and lifecycle

@@ -718,8 +718,22 @@ def _cmd_library_remove(args: argparse.Namespace, config: AppConfig) -> int:
 def _cmd_settings(args: argparse.Namespace, config: AppConfig) -> int:
     from youmudow.app.settings import DEFAULT_SETTINGS, coerce_setting
 
+    command = getattr(args, "settings_command", None)
+    read_key = args.read_key
+    assignments = list(args.assignments)
+    if command == "get":
+        if not args.key:
+            print("settings get needs a key", file=sys.stderr)
+            return 2
+        read_key = args.key
+    elif command == "set":
+        if not args.key or args.value is None:
+            print("settings set needs a key and a value", file=sys.stderr)
+            return 2
+        assignments.append(f"{args.key}={args.value}")
+
     changed = False
-    for assignment in args.assignments:
+    for assignment in assignments:
         key, _, value = assignment.partition("=")
         key = key.strip()
         if key not in DEFAULT_SETTINGS:
@@ -730,11 +744,11 @@ def _cmd_settings(args: argparse.Namespace, config: AppConfig) -> int:
     if changed:
         config.save()
 
-    if args.read_key:
-        if args.read_key not in DEFAULT_SETTINGS:
-            print(f"unknown setting: {args.read_key}", file=sys.stderr)
+    if read_key:
+        if read_key not in DEFAULT_SETTINGS:
+            print(f"unknown setting: {read_key}", file=sys.stderr)
             return 1
-        print(config.get(args.read_key))
+        print(config.get(read_key))
         return 0
     if args.as_json or changed:
         print(json.dumps(config.snapshot(), indent=2, default=str))

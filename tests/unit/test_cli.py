@@ -1090,3 +1090,28 @@ class TestCliPolish:
 
         assert cli.main(["search", "anything"]) == 130
         assert "Interrupted." in capsys.readouterr().err
+
+
+class TestSettingsSubcommands:
+    def _isolate(self, tmp_path, monkeypatch):
+        from youmudow.app import config as config_module
+
+        monkeypatch.setattr(config_module, "CONFIG_FILE", tmp_path / "config.json")
+
+    def test_settings_set_and_get_positional_forms(self, tmp_path, monkeypatch, capsys):
+        self._isolate(tmp_path, monkeypatch)
+        assert cli.main(["settings", "set", "max_retries", "3"]) == 0
+        capsys.readouterr()
+        assert cli.main(["settings", "get", "max_retries"]) == 0
+        assert "3" in capsys.readouterr().out
+
+    def test_settings_get_without_a_key_is_usage_error(self, tmp_path, monkeypatch, capsys):
+        self._isolate(tmp_path, monkeypatch)
+        assert cli.main(["settings", "get"]) == 2
+        assert "needs a key" in capsys.readouterr().err
+
+    def test_settings_list_prints_every_key(self, tmp_path, monkeypatch, capsys):
+        self._isolate(tmp_path, monkeypatch)
+        assert cli.main(["settings", "list"]) == 0
+        out = capsys.readouterr().out
+        assert "max_retries" in out
