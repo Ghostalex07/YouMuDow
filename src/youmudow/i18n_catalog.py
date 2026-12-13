@@ -113,6 +113,13 @@ _ES: dict[str, str] = {
     # Dialogs
     "About YouMuDow": "Acerca de YouMuDow",
     "Close": "Cerrar",
+    "FORMAT": "FORMATO",
+    "Delete all download history?": "¿Borrar todo el historial de descargas?",
+    "Music & Video Downloader": "Descargador de música y vídeo",
+    "Supports YouTube, SoundCloud, Vimeo, Twitter and 1000+ sites via yt-dlp": (
+        "Compatible con YouTube, SoundCloud, Vimeo, Twitter y más de 1000 sitios mediante yt-dlp"
+    ),
+    "not found": "no encontrado",
     "User Guide": "Guía de uso",
     "Library": "Biblioteca",
     "Find duplicates": "Buscar duplicados",

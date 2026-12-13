@@ -12,6 +12,7 @@ DIST = ROOT / "dist"
 BUILD = ROOT / "build"
 ENTRY = ROOT / "src" / "youmudow" / "main.py"
 HOOKS = ROOT / "scripts" / "hooks"
+ICON = ROOT / "assets" / "youmudow.ico"
 
 # Extra imports that are only reached lazily at runtime (loaded on demand,
 # never importable from main's static call graph).
@@ -101,6 +102,10 @@ def build() -> None:
     # PIL.ImageTk are imported lazily by DetailPanel.
     for mod in LAZY_HIDDEN_IMPORTS + ["PIL.Image", "PIL.ImageTk"] + PIL_TK_HIDDEN_IMPORTS:
         args += ["--hidden-import", mod]
+
+    if ICON.exists():
+        # Same .ico works for the Windows executable and the Linux window icon.
+        args += ["--icon", str(ICON)]
 
     if system != "Windows":
         args.append("--strip")

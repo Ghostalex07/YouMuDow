@@ -2,6 +2,32 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.31.6] - 2026-12-13
+
+### Security
+
+- `PATCH /api/settings` only accepts absolute output/cookie paths
+- Deleting duplicates refuses any file outside the output folder
+- The update dialog only opens a github.com release page, never an arbitrary
+  URL from the API response
+- `make_server` now requires a token even on loopback
+
+### Fixed
+
+- Queue IDs survive a restart instead of restarting at zero
+- The server's ID counter resumes above the highest restored ID
+- SQLite sets an explicit 5 s busy timeout for GUI + server contention
+- Server shutdown closes SSE streams and joins handler threads
+- Titles that contain " | " are no longer mangled in flat results
+
+### Changed
+
+- Diagnostics moved to the app layer and the JS runtime helper to adapters;
+  a new architecture test enforces the dependency direction
+- Remaining history/About strings are translated
+- The executable ships with an icon; PyInstaller 6.22.3
+- Releases publish build provenance attestations
+
 ## [1.31.5] - 2026-12-13
 
 ### Fixed

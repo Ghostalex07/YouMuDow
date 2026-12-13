@@ -482,3 +482,54 @@ def test_duplicate_cleanup_refuses_to_delete_outside_the_output_folder(server):
     assert outside.exists(), "a file outside the output folder must never be deleted"
     assert any(entry.url == "https://x.test/outside" for entry in store.history())
     assert not inside.exists()
+
+
+def test_the_server_does_not_reuse_a_restored_queue_id(server):
+    from youmudow.domain.models import Video
+
+    _base, service, *_rest = server
+    restored = Video(title="old", url="https://x.test/restored")
+    restored.queue_id = 9
+    service._queue.add(restored)
+
+    httpd = make_server("127.0.0.1", 0, service, token="secret")
+    try:
+        assert httpd.next_queue_id() == 10
+    finally:
+        httpd.server_close()
+
+
+def test_stopping_the_server_closes_sse_streams_and_joins_handlers(tmp_path):
+    import socket
+    import time
+
+    service = DownloadService(adapter=FakeAdapter(), default_output_path=tmp_path)
+    store = LibraryStore(tmp_path / "library.db")
+    config = AppConfig(path=tmp_path / "config.json")
+    httpd = make_server("127.0.0.1", 0, service, token="secret", store=store, config=config)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+
+    client = socket.create_connection(("127.0.0.1", httpd.server_address[1]), timeout=5)
+    try:
+        client.sendall(
+            b"GET /api/events HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer secret\r\n\r\n"
+        )
+        received = b""
+        while b": ready" not in received:
+            chunk = client.recv(4096)
+            assert chunk, "the SSE stream closed before it was ready"
+            received += chunk
+
+        started = time.monotonic()
+        httpd.shutdown()
+        httpd.server_close()
+        elapsed = time.monotonic() - started
+    finally:
+        client.close()
+        service.stop()
+        store.close()
+
+    # The SSE loop polls once a second: shutdown must not wait for anything else.
+    assert elapsed < 5
+    assert list(httpd._threads) == []

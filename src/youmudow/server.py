@@ -438,7 +438,10 @@ class DownloadHTTPServer(ThreadingHTTPServer):
         self._connections = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self._subscribers: set[queue.Queue] = set()
         self._subscribers_lock = threading.Lock()
-        self._next_queue_id = 1
+        # Queue ids are persisted with the queue, so a restored entry must not
+        # collide with the ids handed out in this process.
+        restored_ids = [video.queue_id for video in service.queued_videos() if video.queue_id > 0]
+        self._next_queue_id = max(restored_ids, default=0) + 1
         self._id_lock = threading.Lock()
 
     def process_request(

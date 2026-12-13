@@ -16,6 +16,7 @@ from typing import Any
 
 from youmudow import __version__
 from youmudow.domain.validators import is_supported_url
+from youmudow.i18n import t
 from youmudow.services.environment_service import (
     detect_js_runtime,
     is_ejs_installed,
@@ -128,15 +129,15 @@ def show_ytdlp_version(schedule: Scheduler, set_status: StatusSetter) -> None:
 def show_about(schedule: Scheduler, set_status: StatusSetter) -> None:
     """Show the About dialog and refresh the yt-dlp version in the status bar."""
     messagebox.showinfo(
-        "About YouMuDow",
+        t("About YouMuDow"),
         f"YouMuDow v{__version__}\n"
-        "Music & Video Downloader\n"
-        "Supports YouTube, SoundCloud, Vimeo, Twitter and 1000+ sites via yt-dlp\n"
+        f"{t('Music & Video Downloader')}\n"
+        f"{t('Supports YouTube, SoundCloud, Vimeo, Twitter and 1000+ sites via yt-dlp')}\n"
         "github.com/Ghostalex07/YouMuDow",
     )
 
     def resolve() -> None:
         version = get_ytdlp_version()
-        schedule(set_status, f"yt-dlp: {version or 'not found'}")
+        schedule(set_status, f"yt-dlp: {version or t('not found')}")
 
     threading.Thread(target=resolve, daemon=True).start()
