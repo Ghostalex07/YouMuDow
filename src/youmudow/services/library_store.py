@@ -5,6 +5,7 @@ data that grows over time. It is deliberately small: one connection, one lock,
 and plain SQL — the UI and the services keep their existing interfaces.
 """
 
+import contextlib
 import json
 import logging
 import sqlite3
@@ -16,6 +17,7 @@ from typing import TypedDict
 
 from youmudow.domain.models import HistoryEntry
 from youmudow.services.folder_scan import ScannedFile
+from youmudow.services.persistence import backup_corrupt
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +80,12 @@ def _migration_1(conn: sqlite3.Connection) -> None:
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [_migration_1]
 
 
+def _looks_corrupt(exc: BaseException) -> bool:
+    """Only a damaged file is renamed; a newer schema is a hard error."""
+    text = str(exc).lower()
+    return "not a database" in text or "database is corrupt" in text
+
+
 def _check_integrity(conn: sqlite3.Connection) -> None:
     row = conn.execute("PRAGMA quick_check").fetchone()
     if row is not None and row[0] != "ok":
@@ -113,28 +121,45 @@ class LibraryStore:
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        try:
-            conn = sqlite3.connect(str(path), check_same_thread=False)
-        except sqlite3.Error as exc:
-            raise LibraryError(f"could not open the library: {exc}") from exc
-        self._conn = conn
-        conn.row_factory = sqlite3.Row
-        try:
-            with self._lock:
-                # A second process (the GUI and the headless server) may hold the
-                # write lock; wait for it instead of failing with "database is
-                # locked" at the first contention.
-                conn.execute("PRAGMA busy_timeout=5000")
-                conn.execute("PRAGMA journal_mode=WAL")
-                _check_integrity(conn)
-                _migrate(conn)
-                conn.commit()
-        except sqlite3.Error as exc:
-            conn.close()
-            raise LibraryError(f"could not open the library: {exc}") from exc
-        except LibraryError:
-            conn.close()
-            raise
+        self.recovered_from_corruption = False
+        self._conn = self._open(path)
+
+    def _open(self, path: Path) -> sqlite3.Connection:
+        for attempt in (1, 2):
+            try:
+                conn = sqlite3.connect(str(path), check_same_thread=False)
+            except sqlite3.Error as exc:
+                raise LibraryError(f"could not open the library: {exc}") from exc
+            conn.row_factory = sqlite3.Row
+            try:
+                with self._lock:
+                    # A second process (the GUI and the headless server) may hold
+                    # the write lock; wait for it instead of failing with
+                    # "database is locked" at the first contention.
+                    conn.execute("PRAGMA busy_timeout=5000")
+                    conn.execute("PRAGMA journal_mode=WAL")
+                    _check_integrity(conn)
+                    _migrate(conn)
+                    conn.commit()
+                with contextlib.suppress(OSError):
+                    # History and queue entries are private; only the user reads them.
+                    path.chmod(0o600)
+                return conn
+            except (sqlite3.Error, LibraryError) as exc:
+                conn.close()
+                if attempt == 1 and _looks_corrupt(exc) and path.exists():
+                    self.recovered_from_corruption = True
+                    backup = backup_corrupt(path)
+                    logger.warning(
+                        "The library at %s was unreadable (%s); moved it to %s "
+                        "and started a fresh one",
+                        path,
+                        exc,
+                        backup,
+                    )
+                    continue
+                raise LibraryError(f"could not open the library: {exc}") from exc
+        raise AssertionError("unreachable")
 
     def close(self) -> None:
         with self._lock:

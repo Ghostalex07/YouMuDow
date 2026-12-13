@@ -86,9 +86,17 @@ def check_database(path: Path) -> CheckResult:
     try:
         store = LibraryStore(path)
         count = store.count_history()
+        recovered = store.recovered_from_corruption
         store.close()
     except (OSError, sqlite3.Error, LibraryError) as exc:
         return CheckResult("Library database", False, f"{path} ({exc})")
+    if recovered:
+        backup = path.with_suffix(path.suffix + ".corrupt")
+        return CheckResult(
+            "Library database",
+            False,
+            f"{path} (was corrupt; moved aside to {backup})",
+        )
     return CheckResult("Library database", True, f"{path} ({count} downloads)")
 
 

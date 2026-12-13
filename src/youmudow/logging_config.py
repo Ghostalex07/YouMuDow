@@ -47,6 +47,11 @@ def setup_logging(
             )
             file_handler.setFormatter(formatter)
             root.addHandler(file_handler)
+            try:
+                # Logs can contain full URLs and local paths: keep them private.
+                (log_dir / LOG_FILE_NAME).chmod(0o600)
+            except OSError:
+                pass
         except OSError:
             root.warning("Could not create log file in %s", log_dir)
 

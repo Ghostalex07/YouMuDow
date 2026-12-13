@@ -7,6 +7,24 @@
 > durante el trabajo. No es una lista de deseos: todo lo marcado como **verificado**
 > se comprobó en el código o en una ejecución real.
 
+## Estado actual (2026-12-13, 1.31.7) — leer esto primero
+
+Hecho en esta ronda:
+
+- **B3**: recuperación real comprobada (proceso matado con `os._exit` tras un
+  commit), base corrupta movida a `.db.corrupt` y recreada, y **B4** completo con
+  bloqueo de instancia única (`youmudow.lock`, `flock`/`msvcrt`).
+- **C4**: permisos `0600` para `youmudow.log` y `youmudow.db`.
+- **C5**: SSE con `Last-Event-ID` y replay de los últimos 256 eventos.
+- **B10**: integración/UI en Windows CI y dos tests más de ventana cerrándose.
+- **P4**: `requirements.lock` con hashes validado en CI, `SOURCE_DATE_EPOCH` y
+  `PYTHONHASHSEED=0` en los builds, y E2E opt-in con descarga real (`YOUMUDOW_E2E=1`).
+- Extras: suelo de cobertura 88 % y `license` SPDX con setuptools 77.
+
+Sigue pendiente: firma de Windows (necesita certificado), builds bit a bit
+reproducibles (PyInstaller no lo garantiza), descargas E2E en CI (red y
+servicios externos) y macOS (fuera por decisión del proyecto).
+
 ## Estado actual (2026-12-13, 1.31.6) — leer esto primero
 
 Hecho en la rama `chore/backlog-1.31.6`:

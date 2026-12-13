@@ -236,14 +236,17 @@ def test_a_failing_migration_leaves_the_database_untouched(tmp_path, monkeypatch
         reopened.close()
 
 
-def test_a_corrupt_database_raises_library_error(tmp_path):
-    from youmudow.services import library_store
-
+def test_a_corrupt_database_is_moved_aside_not_dropped(tmp_path):
     path = tmp_path / "lib.db"
     path.write_bytes(b"this is not a database" * 100)
 
-    with pytest.raises(library_store.LibraryError):
-        library_store.LibraryStore(path)
+    store = LibraryStore(path)
+    try:
+        assert store.history() == []
+    finally:
+        store.close()
+
+    assert path.with_suffix(".db.corrupt").exists()
 
 
 def test_search_history_matches_title_channel_and_path(tmp_path):
@@ -297,3 +300,61 @@ def test_the_connection_sets_a_busy_timeout(tmp_path):
         store.close()
 
     assert value >= 5000
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="POSIX permissions")
+def test_the_database_file_is_private(tmp_path):
+    import stat
+
+    path = tmp_path / "library.db"
+    store = LibraryStore(path)
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+    finally:
+        store.close()
+
+    assert mode == 0o600
+
+
+def test_a_corrupt_database_is_preserved_and_recreated(tmp_path):
+    path = tmp_path / "library.db"
+    path.write_bytes(b"this is definitely not a sqlite database")
+
+    store = LibraryStore(path)
+    try:
+        assert store.history() == []
+    finally:
+        store.close()
+
+    backup = path.with_suffix(".db.corrupt")
+    assert backup.exists()
+    assert backup.read_bytes().startswith(b"this is definitely")
+
+
+def test_history_committed_before_a_crash_survives(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    path = tmp_path / "library.db"
+    root = Path(__file__).resolve().parents[2]
+    script = (
+        "import os, sys\n"
+        "from youmudow.domain.models import HistoryEntry\n"
+        "from youmudow.services.library_store import LibraryStore\n"
+        f"from pathlib import Path\nstore = LibraryStore(Path({str(path)!r}))\n"
+        "store.add_history(HistoryEntry(title='crash', url='https://x.test/crash', "
+        "uploader='', file_format='mp3', output_path='x', downloaded_at='2026-12-13'))\n"
+        "os._exit(0)\n"  # simulate a crash: no close(), no cleanup
+    )
+    env = dict(os.environ, PYTHONPATH=str(root / "src"))
+
+    result = subprocess.run([sys.executable, "-c", script], env=env, timeout=30, check=False)
+
+    assert result.returncode == 0
+    store = LibraryStore(path)
+    try:
+        assert [e.url for e in store.history()] == ["https://x.test/crash"]
+    finally:
+        store.close()

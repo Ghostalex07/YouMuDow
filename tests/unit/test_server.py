@@ -415,7 +415,8 @@ def test_a_terminal_event_displaces_a_queued_progress(server):
         drained = []
         while not subscriber.empty():
             drained.append(subscriber.get_nowait())
-        assert drained[-1] == {"event": "COMPLETED", "title": "done"}
+        assert drained[-1]["event"] == "COMPLETED"
+        assert drained[-1]["title"] == "done"
         assert len(drained) == 200
     finally:
         httpd.server_close()
@@ -533,3 +534,34 @@ def test_stopping_the_server_closes_sse_streams_and_joins_handlers(tmp_path):
     # The SSE loop polls once a second: shutdown must not wait for anything else.
     assert elapsed < 5
     assert list(httpd._threads) == []
+
+
+def test_reconnecting_with_last_event_id_replays_the_missed_events(server):
+    import http.client
+
+    base, *_ = server
+    host, port = base.replace("http://", "").split(":")
+
+    for name in ("one", "two", "three"):
+        call(base, "POST", "/api/downloads", {"url": f"https://x.test/{name}"})
+
+    connection = http.client.HTTPConnection(host, int(port), timeout=5)
+    connection.request(
+        "GET",
+        "/api/events",
+        headers={"Authorization": "Bearer secret", "Last-Event-ID": "1"},
+    )
+    response = connection.getresponse()
+    assert response.status == 200
+
+    events = []
+    for _ in range(40):
+        line = response.fp.readline()
+        if line.startswith(b"data: "):
+            events.append(json.loads(line[len(b"data: ") :]))
+            if len(events) == 2:
+                break
+    connection.close()
+
+    assert [e["url"] for e in events] == ["https://x.test/two", "https://x.test/three"]
+    assert [e["seq"] for e in events] == [2, 3]
