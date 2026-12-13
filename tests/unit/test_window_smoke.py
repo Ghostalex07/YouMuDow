@@ -17,7 +17,8 @@ pytest.importorskip("tkinter")
 if not os.environ.get("DISPLAY"):
     pytest.skip("No display server available, skipping Tk tests", allow_module_level=True)
 
-from youmudow.domain.models import Video
+from youmudow.app.state import AppState
+from youmudow.domain.models import DownloadStatus, Video
 
 
 def _snapshot(state, **overrides):
@@ -345,3 +346,431 @@ class TestExportDiagnostics:
         before = window._status_bar._status_var.get()
         window._on_export_diagnostics()
         assert window._status_bar._status_var.get() == before
+
+
+# --- branch coverage for the window facade --------------------------------
+
+
+def test_selecting_a_result_updates_the_detail_and_schedules_formats(main_window, monkeypatch):
+    window, _controller = main_window
+    video = Video(title="t", url="https://x.test/t")
+    results = Mock()
+    results.get_selected_videos.return_value = [video]
+    detail = Mock()
+    window._results_cards_impl = results
+    window._detail_panel_widget = detail
+    scheduled: list[Video] = []
+    monkeypatch.setattr(window, "_schedule_formats", scheduled.append)
+
+    window._on_result_select()
+
+    detail.update_detail_panel.assert_called_once_with(video)
+    assert window._selected_video is video
+    assert scheduled == [video]
+
+
+def test_formats_for_another_video_are_ignored(main_window):
+    window, _controller = main_window
+    selected = Video(title="selected", url="https://x.test/s")
+    other = Video(title="other", url="https://x.test/o")
+    detail = Mock()
+    window._detail_panel_widget = detail
+    window._selected_video = selected
+
+    window._on_formats_ready(other, 123)
+    detail.set_estimate.assert_not_called()
+
+    window._on_formats_ready(selected, 123)
+    detail.set_estimate.assert_called_once_with(123)
+
+
+def test_the_shutdown_toggle_arms_then_cancels(main_window):
+    window, controller = main_window
+    controller.shutdown_armed = False
+
+    window._on_toggle_shutdown()
+    controller.arm_shutdown.assert_called_once()
+
+    controller.shutdown_armed = True
+    window._shutdown_after_id = "after#1"
+    window._on_toggle_shutdown()
+
+    controller.disarm_shutdown.assert_called_once()
+    assert window._shutdown_after_id is None
+
+
+def test_auto_shutdown_is_scheduled_only_once(main_window):
+    window, controller = main_window
+    controller.should_auto_shutdown.return_value = True
+
+    window._check_auto_shutdown()
+    first = window._shutdown_after_id
+    assert first is not None
+
+    window._check_auto_shutdown()
+    assert window._shutdown_after_id == first
+
+
+def test_running_the_shutdown_starts_poweroff_and_quits(main_window, monkeypatch):
+    window, _controller = main_window
+    popen = Mock()
+    monkeypatch.setattr("youmudow.ui.window.subprocess.Popen", popen)
+    quit_window = Mock()
+    monkeypatch.setattr(window, "_on_quit", quit_window)
+
+    window._run_shutdown()
+
+    popen.assert_called_once()
+    quit_window.assert_called_once()
+
+
+def test_a_failing_poweroff_is_reported_without_quitting(main_window, monkeypatch):
+    window, _controller = main_window
+    monkeypatch.setattr("youmudow.ui.window.subprocess.Popen", Mock(side_effect=OSError("denied")))
+    quit_window = Mock()
+    monkeypatch.setattr(window, "_on_quit", quit_window)
+
+    window._run_shutdown()
+
+    quit_window.assert_not_called()
+    assert "Could not shut down" in window._status_bar.status
+
+
+def test_the_closing_overlay_is_built_only_once(main_window):
+    window, _controller = main_window
+
+    window.show_closing_overlay()
+    overlay = window._closing_overlay
+    assert overlay is not None
+    assert overlay.winfo_exists()
+
+    window.show_closing_overlay()
+    assert window._closing_overlay is overlay
+
+
+def test_a_failed_download_is_reported_in_the_status_bar(main_window):
+    window, _controller = main_window
+    video = Video(title="bad", url="https://x.test/b")
+    video.status = DownloadStatus.ERROR
+    video.error_message = "boom"
+
+    window._on_download_complete(video)
+
+    assert "boom" in window._status_bar.status
+
+
+def test_escape_cancels_the_search_when_no_shutdown_is_armed(main_window):
+    window, controller = main_window
+    controller.shutdown_armed = False
+    cancel = Mock()
+    window._search.cancel = cancel
+
+    window._on_escape()
+
+    cancel.assert_called_once()
+
+
+def test_escape_cancels_an_armed_shutdown(main_window):
+    window, controller = main_window
+    controller.shutdown_armed = True
+    controller.disarm_shutdown.reset_mock()
+
+    window._on_escape()
+
+    controller.disarm_shutdown.assert_called_once()
+
+
+def test_dropping_urls_fills_the_search_box_and_searches(main_window, monkeypatch):
+    window, _controller = main_window
+    search = Mock()
+    monkeypatch.setattr(window, "_on_search", search)
+
+    window._accept_dropped_urls(["https://x.test/a"])
+
+    assert window._search_bar.search_var.get() == "https://x.test/a"
+    search.assert_called_once()
+
+
+def test_dropping_nothing_reports_it(main_window):
+    window, _controller = main_window
+
+    window._accept_dropped_urls([])
+
+    assert "Drop a supported link" in window._status_bar.status
+
+
+def test_a_download_that_does_not_fit_is_blocked(main_window, monkeypatch):
+    window, _controller = main_window
+    detail = Mock()
+    detail.estimated_bytes.return_value = 10**12
+    monkeypatch.setattr("youmudow.ui.window.has_room_for", lambda *_: False)
+    monkeypatch.setattr("youmudow.ui.window.free_bytes", lambda *_: 1024)
+    window._controller.get_output_path.return_value = "/tmp"
+
+    assert window._blocked_by_disk_space(detail) is True
+    assert "Not enough disk space" in window._status_bar.status
+
+
+def test_a_download_with_no_estimate_is_not_blocked(main_window):
+    window, _controller = main_window
+    detail = Mock()
+    detail.estimated_bytes.return_value = 0
+
+    assert window._blocked_by_disk_space(detail) is False
+
+
+def test_menu_callbacks_delegate_to_the_window_menu(main_window):
+    window, _controller = main_window
+    menu = Mock()
+    window._menu = menu
+
+    window._on_set_language("es")
+    window._on_download_update()
+    window._on_update_available({"version": "9.9"})
+    window._check_updates_on_start()
+    window._update_debug_visibility()
+
+    menu.set_language.assert_called_once_with("es")
+    menu.download_update.assert_called_once_with()
+    menu.update_available.assert_called_once_with({"version": "9.9"})
+    menu.check_updates_on_start.assert_called_once_with()
+    menu.update_debug_visibility.assert_called_once_with()
+
+
+def test_pasting_from_the_clipboard_searches_the_text(main_window):
+    window, _controller = main_window
+    window._search = Mock()
+    window._tk_root.clipboard_clear()
+    window._tk_root.clipboard_append("https://x.test/v")
+
+    window._paste_from_clipboard()
+
+    assert window._search_bar.search_var.get() == "https://x.test/v"
+    window._search.start.assert_called_once_with()
+
+
+def test_pasting_an_empty_clipboard_only_reports_it(main_window):
+    window, _controller = main_window
+    window._search = Mock()
+    window._tk_root.clipboard_clear()
+
+    window._paste_from_clipboard()
+
+    window._search.start.assert_not_called()
+    assert window._status_bar.status == "Nothing to paste"
+
+
+def test_refreshing_the_queue_asks_the_detail_panel_to_repaint(main_window):
+    window, controller = main_window
+    panel = Mock()
+    window._detail_panel_widget = panel
+
+    window._refresh_queue()
+
+    panel.update_queue.assert_called_once_with(controller.state.get_snapshot())
+
+
+def test_number_shortcuts_select_the_tab_by_position(main_window):
+    window, _controller = main_window
+    notebook = Mock()
+    notebook.index.return_value = 0
+    window._notebook_widget = notebook
+
+    window._tab_shortcut("2")(None)
+
+    assert notebook.select.call_args_list[0].args == (1,)
+
+
+def test_switching_to_the_history_tab_refreshes_it(main_window):
+    window, _controller = main_window
+    panel = Mock()
+    window._ensure_history_panel = Mock(return_value=panel)
+    window._notebook.select(1)
+
+    window._on_tab_changed()
+
+    panel.refresh.assert_called_once_with()
+
+
+def test_the_guide_tab_is_reused_and_can_be_closed(main_window):
+    window, _controller = main_window
+    before = len(window._notebook.tabs())
+
+    window._open_guide_tab()
+    assert len(window._notebook.tabs()) == before + 1
+    guide = window._guide_tab
+    assert guide is not None
+
+    window._open_guide_tab()
+    assert window._guide_tab is guide
+    assert len(window._notebook.tabs()) == before + 1
+
+    window._close_guide_tab()
+    assert window._guide_tab is None
+    assert len(window._notebook.tabs()) == before
+
+
+def test_url_imports_are_delegated_to_the_actions(main_window):
+    window, _controller = main_window
+    actions = Mock()
+    window._actions = actions
+
+    window._import_urls_text("https://x.test/a")
+    window._on_import_urls()
+
+    actions.import_urls_text.assert_called_once_with("https://x.test/a")
+    actions.import_urls.assert_called_once_with()
+
+
+def test_playlist_controls_are_delegated_to_the_search(main_window):
+    window, _controller = main_window
+    search = Mock()
+    window._search = search
+
+    window._handle_playlist_input("https://x.test/list")
+    window._load_more_playlist()
+    window._request_playlist_page(51)
+    window._on_playlist_page(51, [])
+    window._on_playlist_complete([])
+
+    search.handle_playlist.assert_called_once_with("https://x.test/list")
+    search.load_more.assert_called_once_with()
+    search.request_page.assert_called_once_with(51)
+    search.on_page.assert_called_once_with(51, [])
+    search.on_complete.assert_called_once_with([])
+
+
+def test_retrying_failed_downloads_reports_the_count(main_window):
+    window, controller = main_window
+    controller.requeue_failed.return_value = 3
+
+    window._on_retry_failed()
+
+    controller.requeue_failed.assert_called_once_with()
+    assert window._status_bar.status == "Re-queued 3 download(s)"
+
+
+def test_starting_the_queue_reports_and_delegates(main_window):
+    window, controller = main_window
+    controller.state.state = AppState.IDLE
+
+    window._on_start_queue()
+
+    controller.start_downloads.assert_called_once_with()
+    assert window._status_bar.status == "Starting downloads..."
+
+
+def test_opening_the_output_folder_falls_back_to_the_path(main_window, monkeypatch):
+    window, controller = main_window
+    controller.get_output_path.return_value = "/music"
+    monkeypatch.setattr("youmudow.ui.window.open_output_folder", lambda path: False)
+
+    window._on_open_folder()
+
+    assert window._status_bar.status == "Output: /music"
+
+
+def test_choosing_an_output_folder_updates_the_controller(main_window, monkeypatch):
+    window, controller = main_window
+    monkeypatch.setattr("youmudow.ui.window.choose_output_folder", lambda: "/new/music")
+
+    window._on_set_output()
+
+    controller.set_output_path.assert_called_once()
+    assert str(controller.set_output_path.call_args.args[0]) == "/new/music"
+    assert window._status_bar.status == "Output: /new/music"
+
+
+def test_exporting_logs_without_a_terminal_does_nothing(main_window, monkeypatch):
+    window, _controller = main_window
+    called = []
+    monkeypatch.setattr("youmudow.ui.window.export_logs", lambda *args: called.append(args))
+    window._log_terminal = None
+
+    window._on_export_logs()
+
+    assert called == []
+
+
+def test_finding_no_duplicates_reports_it(main_window):
+    window, controller = main_window
+    controller.find_duplicates.return_value = []
+
+    window._on_find_duplicates()
+
+    assert "No duplicates" in window._status_bar.status
+
+
+def test_declining_the_duplicate_cleanup_deletes_nothing(main_window, monkeypatch):
+    window, controller = main_window
+    group = Mock(reclaim_bytes=2048, extras=[object(), object()])
+    controller.find_duplicates.return_value = [group]
+    monkeypatch.setattr("youmudow.ui.window.messagebox.askyesno", lambda *a, **k: False)
+
+    window._on_find_duplicates()
+
+    controller.delete_duplicates.assert_not_called()
+
+
+def test_accepting_the_duplicate_cleanup_deletes_and_reports(main_window, monkeypatch):
+    window, controller = main_window
+    group = Mock(reclaim_bytes=2048, extras=[object()])
+    controller.find_duplicates.return_value = [group]
+    controller.delete_duplicates.return_value = (1, 2048)
+    monkeypatch.setattr("youmudow.ui.window.messagebox.askyesno", lambda *a, **k: True)
+
+    window._on_find_duplicates()
+
+    controller.delete_duplicates.assert_called_once_with([group])
+    assert "1" in window._status_bar.status
+
+
+def test_toggling_the_theme_switches_and_saves_it(main_window):
+    window, _controller = main_window
+    window._apply_theme_colors = Mock()
+    window._log_terminal = None
+    window._theme_manager = Mock()
+    window._theme_manager.current.name = "dark"
+    window._config = Mock()
+
+    window._on_toggle_theme()
+
+    window._theme_manager.set_theme.assert_called_once_with("light")
+    window._config.set.assert_called_once_with("theme", "light")
+
+
+def test_toggling_the_font_scale_cycles_and_saves_it(main_window):
+    window, _controller = main_window
+    window._config = Mock()
+    window._config.get_str.return_value = "normal"
+
+    window._on_toggle_font_scale()
+
+    window._config.set.assert_called_once_with("font_scale", "large")
+    assert "large" in window._status_bar.status
+
+
+def test_toggling_high_contrast_updates_the_theme(main_window):
+    window, _controller = main_window
+    window._apply_theme_colors = Mock()
+    window._theme_manager = Mock()
+    window._theme_manager.high_contrast = False
+    window._config = Mock()
+
+    window._on_toggle_contrast()
+
+    window._theme_manager.set_high_contrast.assert_called_once_with(True)
+    window._config.set.assert_called_once_with("high_contrast", True)
+    assert "High contrast on" in window._status_bar.status
+
+
+def test_toggling_debug_mode_follows_the_variable(main_window):
+    window, controller = main_window
+    window._debug_var = Mock()
+    window._debug_var.get.return_value = True
+    window._update_debug_visibility = Mock()
+
+    window._on_toggle_debug()
+
+    controller.set_debug_mode.assert_called_once_with(True)
+    window._update_debug_visibility.assert_called_once()
