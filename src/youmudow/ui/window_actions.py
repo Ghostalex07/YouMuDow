@@ -121,7 +121,7 @@ class WindowActions:
 
         def write() -> Path:
             # The report shells out to yt-dlp and ffmpeg: never on the Tk thread.
-            from youmudow.services.diagnostics_service import export_diagnostics
+            from youmudow.app.diagnostics import export_diagnostics
 
             return export_diagnostics(destination, config=window._current_config())
 

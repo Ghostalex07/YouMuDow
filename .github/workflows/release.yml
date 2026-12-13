@@ -99,6 +99,10 @@ jobs:
     name: GitHub Release
     needs: [build-linux, build-windows]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v5
 
@@ -126,6 +130,14 @@ jobs:
             echo "$NOTES"
             echo "CHANGELOG_EOF"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            assets/YouMuDow-${{ github.ref_name }}-linux.zip
+            assets/YouMuDow-${{ github.ref_name }}-windows.zip
+            assets/SHA256SUMS
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3

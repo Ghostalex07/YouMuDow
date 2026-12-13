@@ -70,3 +70,16 @@ def test_available_languages_lists_english_first():
     languages = available_languages()
     assert next(iter(languages)) == "en"
     assert "es" in languages
+
+
+def test_history_and_about_strings_are_translated():
+    from youmudow.i18n_catalog import _ES
+
+    for key in (
+        "FORMAT",
+        "Delete all download history?",
+        "About YouMuDow",
+        "Music & Video Downloader",
+        "not found",
+    ):
+        assert key in _ES, f"{key!r} is shown in the UI but has no Spanish translation"

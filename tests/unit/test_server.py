@@ -238,7 +238,9 @@ def test_duplicates_route_lists_groups_without_touching_files(server):
 
 
 def test_duplicates_route_can_delete_the_extra_copies(server):
-    base, _service, store, _config, folder = server
+    base, _service, store, config, folder = server
+    config.set("output_path", str(folder))
+    config.save()
     first = _seed(store, folder, "one.mp3", 100, 30, "2026-12-01T10:00:00+00:00")
     second = _seed(store, folder, "two.mp3", 100, 30, "2026-12-02T10:00:00+00:00")
 
@@ -278,13 +280,13 @@ def test_settings_route_rejects_unknown_keys(server):
 
 def test_library_routes_say_so_when_there_is_no_library(tmp_path):
     service = DownloadService(adapter=FakeAdapter(), default_output_path=tmp_path)
-    httpd = make_server("127.0.0.1", 0, service)
+    httpd = make_server("127.0.0.1", 0, service, token="secret")
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
     try:
-        assert call(base, "GET", "/api/library/stats", token=None)[0] == 503
-        assert call(base, "POST", "/api/library/duplicates", {}, token=None)[0] == 503
-        assert call(base, "GET", "/api/settings", token=None)[0] == 503
+        assert call(base, "GET", "/api/library/stats")[0] == 503
+        assert call(base, "POST", "/api/library/duplicates", {})[0] == 503
+        assert call(base, "GET", "/api/settings")[0] == 503
     finally:
         httpd.shutdown()
         httpd.server_close()
@@ -417,3 +419,117 @@ def test_a_terminal_event_displaces_a_queued_progress(server):
         assert len(drained) == 200
     finally:
         httpd.server_close()
+
+
+def test_make_server_requires_a_token_even_on_loopback(tmp_path):
+    service = DownloadService(adapter=FakeAdapter(), default_output_path=tmp_path)
+
+    with pytest.raises(ValueError, match="token"):
+        make_server("127.0.0.1", 0, service)
+
+
+def test_settings_patch_rejects_a_relative_output_path(server):
+    base, _service, _store, config, _folder = server
+
+    status, payload = call(base, "PATCH", "/api/settings", {"output_path": "relative/music"})
+
+    assert status == 400
+    assert "absolute" in payload["error"]
+    assert config.snapshot()["output_path"] != "relative/music"
+
+
+def test_duplicate_cleanup_refuses_to_delete_outside_the_output_folder(server):
+    from youmudow.domain.models import HistoryEntry
+
+    base, _service, store, config, folder = server
+    output_dir = folder / "output"
+    output_dir.mkdir()
+    inside = output_dir / "inside.mp3"
+    outside = folder / "outside.mp3"
+    inside.write_bytes(b"inside")
+    outside.write_bytes(b"outside")
+    config.set("output_path", str(output_dir))
+    config.save()
+
+    store.add_history(
+        HistoryEntry(
+            title="outside",
+            url="https://x.test/outside",
+            uploader="",
+            file_format="mp3",
+            output_path=str(outside),
+            downloaded_at="2026-12-02T00:00:00",
+            duration=10,
+            file_size_bytes=6,
+        )
+    )
+    store.add_history(
+        HistoryEntry(
+            title="inside",
+            url="https://x.test/inside",
+            uploader="",
+            file_format="mp3",
+            output_path=str(inside),
+            downloaded_at="2026-12-01T00:00:00",
+            duration=10,
+            file_size_bytes=6,
+        )
+    )
+
+    status, _payload = call(base, "POST", "/api/library/duplicates", {"delete": True})
+
+    assert status == 200
+    assert outside.exists(), "a file outside the output folder must never be deleted"
+    assert any(entry.url == "https://x.test/outside" for entry in store.history())
+    assert not inside.exists()
+
+
+def test_the_server_does_not_reuse_a_restored_queue_id(server):
+    from youmudow.domain.models import Video
+
+    _base, service, *_rest = server
+    restored = Video(title="old", url="https://x.test/restored")
+    restored.queue_id = 9
+    service._queue.add(restored)
+
+    httpd = make_server("127.0.0.1", 0, service, token="secret")
+    try:
+        assert httpd.next_queue_id() == 10
+    finally:
+        httpd.server_close()
+
+
+def test_stopping_the_server_closes_sse_streams_and_joins_handlers(tmp_path):
+    import socket
+    import time
+
+    service = DownloadService(adapter=FakeAdapter(), default_output_path=tmp_path)
+    store = LibraryStore(tmp_path / "library.db")
+    config = AppConfig(path=tmp_path / "config.json")
+    httpd = make_server("127.0.0.1", 0, service, token="secret", store=store, config=config)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+
+    client = socket.create_connection(("127.0.0.1", httpd.server_address[1]), timeout=5)
+    try:
+        client.sendall(
+            b"GET /api/events HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer secret\r\n\r\n"
+        )
+        received = b""
+        while b": ready" not in received:
+            chunk = client.recv(4096)
+            assert chunk, "the SSE stream closed before it was ready"
+            received += chunk
+
+        started = time.monotonic()
+        httpd.shutdown()
+        httpd.server_close()
+        elapsed = time.monotonic() - started
+    finally:
+        client.close()
+        service.stop()
+        store.close()
+
+    # The SSE loop polls once a second: shutdown must not wait for anything else.
+    assert elapsed < 5
+    assert list(httpd._threads) == []

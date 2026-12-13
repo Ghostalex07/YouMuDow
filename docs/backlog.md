@@ -7,6 +7,33 @@
 > durante el trabajo. No es una lista de deseos: todo lo marcado como **verificado**
 > se comprobó en el código o en una ejecución real.
 
+## Estado actual (2026-12-13, 1.31.6) — leer esto primero
+
+Hecho en la rama `chore/backlog-1.31.6`:
+
+- **B4** — SQLite fija `PRAGMA busy_timeout=5000` de forma explícita. La
+  instancia única de la aplicación sigue pendiente (requiere un lock de
+  proceso aparte).
+- **B5** — cerrado con test de regresión: `stopping` se activa antes de
+  `shutdown()`, los hilos SSE salen en ~1 s y `server_close()` los une.
+- **B6** — `queue_id` se persiste en el JSON y en el payload SQLite; el
+  servidor arranca su contador por encima del id restaurado más alto.
+- **C1** — traducidas las cadenas que quedaban en inglés en el historial y
+  el diálogo About.
+- **C2** — `PATCH /api/settings` rechaza rutas relativas o con NUL; el
+  borrado de duplicados solo toca ficheros dentro de la carpeta de salida.
+- **C3** — `make_server` exige token incluso en loopback.
+- **C6** — el enlace de actualización solo se abre si es una página de
+  releases de github.com; en cualquier otro caso se usa la página del
+  repositorio.
+- **C7** — icono propio (`assets/youmudow.ico`), pasado a PyInstaller, y
+  `pyinstaller` subido a 6.22.3.
+- **P4 (parcial)** — el release atestigua la procedencia de los tres
+  artefactos con `actions/attest-build-provenance`.
+
+Sigue pendiente: firma de Windows (necesita certificado), lockfile con
+hashes, builds reproducibles y E2E con descargas reales.
+
 ## Estado actual (2026-12-13) — leer esto primero
 
 > Base: release 1.31.5 (A1–A3 entraron antes, en el PR #87). La suite y la

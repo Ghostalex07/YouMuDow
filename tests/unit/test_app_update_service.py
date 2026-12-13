@@ -65,3 +65,25 @@ def test_check_survives_a_network_error():
 def test_check_survives_a_broken_payload():
     with patch("urllib.request.urlopen", return_value=io.BytesIO(b"not json")):
         assert check_for_update("1.9.0") is None
+
+
+def test_check_ignores_a_non_http_release_page():
+    with patch(
+        "urllib.request.urlopen",
+        return_value=_response({"tag_name": "v1.10.0", "html_url": "javascript:alert(1)"}),
+    ):
+        info = check_for_update("1.9.0")
+    assert info is not None
+    assert info.url == "https://github.com/Ghostalex07/YouMuDow/releases/latest"
+
+
+def test_check_ignores_a_release_page_on_another_host():
+    with patch(
+        "urllib.request.urlopen",
+        return_value=_response(
+            {"tag_name": "v1.10.0", "html_url": "https://evil.test/x/releases/tag/v1.10.0"}
+        ),
+    ):
+        info = check_for_update("1.9.0")
+    assert info is not None
+    assert info.url == "https://github.com/Ghostalex07/YouMuDow/releases/latest"

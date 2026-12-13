@@ -287,3 +287,13 @@ def test_add_history_dedups_beyond_the_recent_window(tmp_path):
     rows = [e.url for e in store.history(limit=1000)]
     assert rows.count("https://x.test/0") == 1
     store.close()
+
+
+def test_the_connection_sets_a_busy_timeout(tmp_path):
+    store = LibraryStore(tmp_path / "library.db")
+    try:
+        value = store._conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    finally:
+        store.close()
+
+    assert value >= 5000

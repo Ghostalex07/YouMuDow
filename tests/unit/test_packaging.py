@@ -25,3 +25,10 @@ def test_build_script_declares_the_lazily_imported_dependencies():
     text = BUILD_SCRIPT.read_text(encoding="utf-8")
     for needle in ('"pystray"', '"tkinterdnd2"', '"PIL.ImageTk"'):
         assert needle in text, needle
+
+
+def test_the_build_uses_the_shipped_icon():
+    icon = BUILD_SCRIPT.parents[1] / "assets" / "youmudow.ico"
+    assert icon.is_file()
+    assert icon.read_bytes()[:4] == b"\x00\x00\x01\x00"
+    assert "--icon" in BUILD_SCRIPT.read_text(encoding="utf-8")

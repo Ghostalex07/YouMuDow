@@ -19,7 +19,7 @@ from youmudow.services.persistence import write_atomic
 
 logger = logging.getLogger(__name__)
 
-_PERSISTED_FIELDS = ("title", "url", "uploader", "duration", "thumbnail")
+_PERSISTED_FIELDS = ("title", "url", "uploader", "duration", "thumbnail", "queue_id")
 
 
 # Cookie settings are machine state, not queue state: a queue file that keeps
@@ -59,6 +59,7 @@ def video_from_dict(data: dict[str, Any]) -> Video | None:
         options = DownloadOptions()
     duration = data.get("duration")
     thumbnail = data.get("thumbnail")
+    queue_id = data.get("queue_id")
     return Video(
         title=str(data.get("title") or url),
         url=url,
@@ -67,6 +68,7 @@ def video_from_dict(data: dict[str, Any]) -> Video | None:
         thumbnail=thumbnail if isinstance(thumbnail, str) else "",
         status=DownloadStatus.READY,
         options=options,
+        queue_id=queue_id if isinstance(queue_id, int) and queue_id >= 0 else 0,
     )
 
 

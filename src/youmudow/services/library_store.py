@@ -121,6 +121,10 @@ class LibraryStore:
         conn.row_factory = sqlite3.Row
         try:
             with self._lock:
+                # A second process (the GUI and the headless server) may hold the
+                # write lock; wait for it instead of failing with "database is
+                # locked" at the first contention.
+                conn.execute("PRAGMA busy_timeout=5000")
                 conn.execute("PRAGMA journal_mode=WAL")
                 _check_integrity(conn)
                 _migrate(conn)

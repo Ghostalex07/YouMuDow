@@ -107,3 +107,29 @@ def test_an_argument_like_url_is_dropped_on_load(tmp_path):
     )
 
     assert [v.title for v in load_queue(path)] == ["ok"]
+
+
+def test_video_to_dict_keeps_the_queue_id():
+    from youmudow.services.queue_store import video_from_dict, video_to_dict
+
+    video = Video(title="t", url="https://x.test/a")
+    video.queue_id = 7
+
+    restored = video_from_dict(video_to_dict(video))
+
+    assert restored is not None
+    assert restored.queue_id == 7
+
+
+def test_queue_ids_survive_a_save_and_load_round_trip(tmp_path):
+    from youmudow.services.queue_store import load_queue, save_queue
+
+    first = Video(title="a", url="https://x.test/a")
+    first.queue_id = 3
+    second = Video(title="b", url="https://x.test/b")
+    second.queue_id = 8
+
+    save_queue(tmp_path / "queue.json", [first, second])
+    restored = load_queue(tmp_path / "queue.json")
+
+    assert [video.queue_id for video in restored] == [3, 8]

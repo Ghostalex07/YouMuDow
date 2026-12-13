@@ -9,6 +9,7 @@ import json
 import logging
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Any
@@ -16,6 +17,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 RELEASES_URL = "https://api.github.com/repos/Ghostalex07/YouMuDow/releases/latest"
+RELEASES_PAGE = "https://github.com/Ghostalex07/YouMuDow/releases/latest"
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
 
@@ -41,6 +43,19 @@ def is_newer(candidate: str, current: str) -> bool:
     return newer > installed
 
 
+def _release_page(payload: dict[str, Any]) -> str:
+    """Return the human release page, never an arbitrary URL from the API.
+
+    The API response is what gets opened in a browser, so a compromised or
+    spoofed payload must not be able to send the user to ``javascript:`` or an
+    unrelated host.
+    """
+    parsed = urllib.parse.urlsplit(str(payload.get("html_url", "")))
+    if parsed.scheme == "https" and parsed.hostname == "github.com" and "/releases/" in parsed.path:
+        return f"https://github.com{parsed.path}"
+    return RELEASES_PAGE
+
+
 def check_for_update(current_version: str, timeout: float = 5.0) -> ReleaseInfo | None:
     """Return the latest release when it is newer than ``current_version``."""
     request = urllib.request.Request(
@@ -55,7 +70,7 @@ def check_for_update(current_version: str, timeout: float = 5.0) -> ReleaseInfo 
         return None
 
     tag = str(payload.get("tag_name", ""))
-    url = str(payload.get("html_url", "")) or RELEASES_URL
+    url = _release_page(payload)
     if not url or not is_newer(tag, current_version):
         return None
     return ReleaseInfo(version=tag.lstrip("v"), url=url)

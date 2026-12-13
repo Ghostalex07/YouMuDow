@@ -69,7 +69,7 @@ class HistoryPanel(tk.Frame):
             style="Modern.Treeview",
         )
         self._tree.heading("title", text=t("TITLE"))
-        self._tree.heading("format", text="FORMAT")
+        self._tree.heading("format", text=t("FORMAT"))
         self._tree.heading("date", text=t("DATE"))
         self._tree.heading("size", text=t("SIZE"))
         self._tree.column("title", width=320, minwidth=150)
@@ -175,6 +175,6 @@ class HistoryPanel(tk.Frame):
         self.refresh()
 
     def _on_clear_history(self) -> None:
-        if messagebox.askyesno("Clear History", "Delete all download history?"):
+        if messagebox.askyesno(t("Clear History"), t("Delete all download history?")):
             self._mw._controller.history.clear()
             self.refresh()

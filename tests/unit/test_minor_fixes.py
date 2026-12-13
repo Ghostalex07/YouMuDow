@@ -148,7 +148,7 @@ def test_reset_keeps_the_queue_file_and_retry_setting(tmp_path):
 
 
 def test_diagnostics_export_uses_the_live_config(tmp_path):
-    from youmudow.services.diagnostics_service import export_diagnostics
+    from youmudow.app.diagnostics import export_diagnostics
 
     destination = export_diagnostics(
         tmp_path / "diag.txt", config={"format": "mp3", "cookies_file": "/home/u/secret.txt"}
@@ -159,7 +159,7 @@ def test_diagnostics_export_uses_the_live_config(tmp_path):
 
 
 def test_log_tail_is_bounded_for_a_huge_log(tmp_path, monkeypatch):
-    from youmudow.services import diagnostics_service
+    from youmudow.app import diagnostics as diagnostics_service
 
     monkeypatch.setattr(diagnostics_service, "CONFIG_DIR", tmp_path)
     log = tmp_path / diagnostics_service.LOG_FILE_NAME

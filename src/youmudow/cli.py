@@ -833,7 +833,7 @@ def _cmd_doctor(args: argparse.Namespace, config: AppConfig) -> int:
     print(format_report(results))
     destination = getattr(args, "output", None)
     if destination is not None:
-        from youmudow.services.diagnostics_service import export_diagnostics
+        from youmudow.app.diagnostics import export_diagnostics
 
         snapshot = config.snapshot() if hasattr(config, "snapshot") else None
         written = export_diagnostics(destination, config=snapshot)
