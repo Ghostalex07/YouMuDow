@@ -133,3 +133,32 @@ def test_queue_ids_survive_a_save_and_load_round_trip(tmp_path):
     restored = load_queue(tmp_path / "queue.json")
 
     assert [video.queue_id for video in restored] == [3, 8]
+
+
+def test_a_missing_queue_file_is_empty(tmp_path):
+    assert load_queue(tmp_path / "absent.json") == []
+
+
+def test_a_queue_file_that_is_not_a_list_is_ignored(tmp_path, caplog):
+    path = tmp_path / "queue.json"
+    path.write_text('{"url": "https://x.test/a"}', encoding="utf-8")
+
+    assert load_queue(path) == []
+    assert "expected a list" in caplog.text
+
+
+def test_entries_that_are_not_objects_are_dropped(tmp_path):
+    path = tmp_path / "queue.json"
+    path.write_text('[1, {"url": "https://x.test/a"}]', encoding="utf-8")
+
+    assert [v.url for v in load_queue(path)] == ["https://x.test/a"]
+
+
+def test_unknown_option_keys_fall_back_to_defaults(tmp_path):
+    path = tmp_path / "queue.json"
+    path.write_text(
+        '[{"url": "https://x.test/a", "options": {"not_an_option": 1}}]', encoding="utf-8"
+    )
+
+    video = load_queue(path)[0]
+    assert video.options.file_format == DownloadOptions().file_format

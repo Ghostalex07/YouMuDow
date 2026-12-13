@@ -71,3 +71,11 @@ def test_zero_max_bytes_disables_byte_cap(tmp_path):
     c = ThumbnailCache(tmp_path, max_bytes=0)
     c.put("big", b"x" * 4096)
     assert c.get("big") == b"x" * 4096
+
+
+def test_a_thumbnail_that_cannot_be_stat_ed_is_skipped(tmp_path):
+    (tmp_path / "broken.jpg").symlink_to(tmp_path / "missing.jpg")
+
+    cache = ThumbnailCache(tmp_path)
+
+    assert cache.get("broken") is None

@@ -119,3 +119,33 @@ def test_add_dedups_beyond_the_first_fifty_entries(tmp_path, monkeypatch):
         )
     service.add(Video(title="again", url="https://x.test/0"), output_path="x", file_format="mp3")
     assert sum(1 for e in service.get_all() if e.url == "https://x.test/0") == 1
+
+
+def test_an_unreadable_history_file_starts_empty(monkeypatch, caplog):
+    from youmudow.services import history_service as hs
+
+    def explode(*_args, **_kwargs):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(hs.Path, "read_text", explode)
+
+    service = HistoryService()
+
+    assert service.get_all() == []
+    assert "Failed to load download history" in caplog.text
+
+
+def test_the_history_is_trimmed_to_its_limit(monkeypatch, tmp_path):
+    from youmudow.services import history_service as hs
+
+    monkeypatch.setattr(hs, "HISTORY_FILE", tmp_path / "history.json")
+    monkeypatch.setattr(hs, "MAX_HISTORY", 2)
+    service = HistoryService()
+    for index in range(3):
+        service.add(
+            Video(title=str(index), url=f"https://x.test/{index}"),
+            output_path="x",
+            file_format="mp3",
+        )
+
+    assert len(service.get_all()) == 2

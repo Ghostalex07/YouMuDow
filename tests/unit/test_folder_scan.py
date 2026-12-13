@@ -38,3 +38,9 @@ def test_orphans_exclude_known_paths(tmp_path):
 def test_size_is_recorded(tmp_path):
     _touch(tmp_path / "song.mp3", b"12345")
     assert media_files(tmp_path)[0] == ScannedFile(path=tmp_path / "song.mp3", size=5)
+
+
+def test_a_file_that_cannot_be_stat_ed_is_skipped(tmp_path):
+    (tmp_path / "broken.mp3").symlink_to(tmp_path / "missing.mp3")
+
+    assert media_files(tmp_path) == []
