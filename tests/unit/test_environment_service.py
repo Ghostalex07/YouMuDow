@@ -35,29 +35,27 @@ class TestDetectJsRuntime:
 
 class TestJsRuntimesFlag:
     def test_empty_when_no_runtime(self):
-        from youmudow.services.environment_service import js_runtimes_flag
+        from youmudow.adapters.js_runtime import js_runtimes_flag
 
-        with patch("youmudow.services.environment_service.detect_js_runtime", return_value=None):
+        with patch("youmudow.adapters.js_runtime.detect_js_runtime", return_value=None):
             assert js_runtimes_flag() == []
 
     def test_empty_when_deno(self):
-        from youmudow.services.environment_service import js_runtimes_flag
+        from youmudow.adapters.js_runtime import js_runtimes_flag
 
-        with patch("youmudow.services.environment_service.detect_js_runtime", return_value="deno"):
+        with patch("youmudow.adapters.js_runtime.detect_js_runtime", return_value="deno"):
             assert js_runtimes_flag() == []
 
     def test_node_requires_flag(self):
-        from youmudow.services.environment_service import js_runtimes_flag
+        from youmudow.adapters.js_runtime import js_runtimes_flag
 
-        with patch("youmudow.services.environment_service.detect_js_runtime", return_value="node"):
+        with patch("youmudow.adapters.js_runtime.detect_js_runtime", return_value="node"):
             assert js_runtimes_flag() == ["--js-runtimes", "node"]
 
     def test_quickjs_requires_flag(self):
-        from youmudow.services.environment_service import js_runtimes_flag
+        from youmudow.adapters.js_runtime import js_runtimes_flag
 
-        with patch(
-            "youmudow.services.environment_service.detect_js_runtime", return_value="quickjs"
-        ):
+        with patch("youmudow.adapters.js_runtime.detect_js_runtime", return_value="quickjs"):
             assert js_runtimes_flag() == ["--js-runtimes", "quickjs"]
 
     def test_qjs_binary_maps_to_quickjs_runtime(self):

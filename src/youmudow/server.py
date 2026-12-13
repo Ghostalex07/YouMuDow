@@ -20,6 +20,7 @@ from urllib.parse import urlparse
 
 from youmudow import __version__
 from youmudow.app.config import AppConfig
+from youmudow.app.diagnostics import redact_config
 from youmudow.app.settings import DEFAULT_SETTINGS, coerce_setting
 from youmudow.domain.duplicates import find_duplicate_groups
 from youmudow.domain.models import DownloadOptions, Video
@@ -28,7 +29,6 @@ from youmudow.domain.validators import (
     SUPPORTED_QUALITIES,
     is_supported_url,
 )
-from youmudow.services.diagnostics_service import redact_config
 from youmudow.services.download_events import DownloadEvent
 from youmudow.services.download_service import DownloadService
 from youmudow.services.library_store import LibraryStore
@@ -322,16 +322,23 @@ class _Handler(BaseHTTPRequestHandler):
         body = self._read_body() or {}
         do_delete = bool(body.get("delete", False))
         groups = find_duplicate_groups(store.history())
+        output_root: Path | None = None
+        if self.server.config is not None:
+            output_root = Path(self.server.config.snapshot()["output_path"]).expanduser().resolve()
         deleted = 0
         freed = 0
         for group in groups:
             if not do_delete:
                 break
             for extra in group.extras:
+                target = Path(extra.output_path).expanduser().resolve()
+                if output_root is None or not target.is_relative_to(output_root):
+                    logger.warning("Refusing to delete %s: it is outside the output folder", target)
+                    continue
                 try:
-                    Path(extra.output_path).unlink(missing_ok=True)
+                    target.unlink(missing_ok=True)
                 except OSError as exc:
-                    logger.warning("Could not delete %s: %s", extra.output_path, exc)
+                    logger.warning("Could not delete %s: %s", target, exc)
                     continue
                 store.remove_history(extra)
                 deleted += 1
@@ -372,8 +379,27 @@ class _Handler(BaseHTTPRequestHandler):
                 {"error": "unknown setting", "keys": unknown},
             )
             return
+        updates: dict[str, object] = {}
         for key, value in body.items():
-            config.set(key, coerce_setting(key, value))
+            coerced = coerce_setting(key, value)
+            if key in PATH_SETTINGS and coerced != "":
+                if not isinstance(coerced, str) or "\x00" in coerced:
+                    self._respond(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": f"{key} must be an absolute path"},
+                    )
+                    return
+                path = Path(coerced).expanduser()
+                if not path.is_absolute():
+                    self._respond(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": f"{key} must be an absolute path"},
+                    )
+                    return
+                coerced = str(path)
+            updates[key] = coerced
+        for key, value in updates.items():
+            config.set(key, value)
         config.save()
         self._respond(HTTPStatus.OK, {"updated": sorted(body)})
 
@@ -385,6 +411,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self._respond(HTTPStatus.OK, {"removed": True})
                 return
         self._respond(HTTPStatus.NOT_FOUND, {"error": "no queued entry with that id"})
+
+
+PATH_SETTINGS = frozenset({"output_path", "cookies_file"})
 
 
 class DownloadHTTPServer(ThreadingHTTPServer):
@@ -501,11 +530,12 @@ def make_server(
 ) -> DownloadHTTPServer:
     """Build (but do not start) the server.
 
-    Exposing the queue outside the machine without a token would let anyone on
-    the network download into the user's folder, so that combination is refused.
+    A token is always required: without one any web page the user visits could
+    reach the loopback API (CSRF / DNS rebinding) and queue downloads. ``serve``
+    generates and prints one when the caller does not pass it.
     """
-    if host not in LOOPBACK_HOSTS and not token:
-        raise ValueError("a token is required when the server listens beyond localhost")
+    if not token:
+        raise ValueError("a token is required")
     httpd = DownloadHTTPServer((host, port), service, token, store=store, config=config)
     service.on_event(lambda event: httpd.broadcast(_event_payload(event)))
     return httpd

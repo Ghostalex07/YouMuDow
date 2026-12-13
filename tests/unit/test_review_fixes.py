@@ -5,11 +5,12 @@ import time
 from pathlib import Path
 from unittest.mock import Mock
 
+from youmudow.app import diagnostics as diagnostics_service
 from youmudow.app.config import DEFAULT_CONFIG
 from youmudow.app.controller import AppController
 from youmudow.domain.enums import DownloadStatus
 from youmudow.domain.models import Video
-from youmudow.services import diagnostics_service, queue_store
+from youmudow.services import queue_store
 from youmudow.services.download_service import DownloadService
 from youmudow.services.queue_store import save_queue
 from youmudow.ui.tray import TrayIcon

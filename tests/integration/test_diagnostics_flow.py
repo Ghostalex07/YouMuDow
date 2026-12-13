@@ -5,7 +5,7 @@ import time
 
 from conftest import pump
 
-import youmudow.services.diagnostics_service as diag
+import youmudow.app.diagnostics as diag
 
 
 def test_export_runs_off_the_ui_thread(stack, tmp_path, monkeypatch):

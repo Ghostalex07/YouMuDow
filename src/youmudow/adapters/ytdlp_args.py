@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from youmudow.adapters.browser_profiles import check_browser_profile, get_fallback_browser
+from youmudow.adapters.js_runtime import js_runtimes_flag
 from youmudow.domain.validators import AUDIO_FORMATS
 
 if TYPE_CHECKING:
@@ -158,9 +159,6 @@ def build_base_args(
     # YouTube needs an external JS runtime to sign download URLs. yt-dlp
     # only enables deno by default; node/quickjs must be requested with an
     # explicit flag or the download fails with HTTP Error 403 Forbidden.
-    # Imported lazily to avoid a circular import with the services package.
-    from youmudow.services.environment_service import js_runtimes_flag
-
     args.extend(js_runtimes_flag())
     if not config.verify_certificates:
         args.append("--no-check-certificate")

@@ -3,8 +3,8 @@
 import json
 from pathlib import Path
 
-from youmudow.services import diagnostics_service
-from youmudow.services.diagnostics_service import (
+from youmudow.app import diagnostics as diagnostics_service
+from youmudow.app.diagnostics import (
     SENSITIVE_KEYS,
     build_report,
     export_diagnostics,
@@ -13,9 +13,7 @@ from youmudow.services.diagnostics_service import (
 
 
 def test_report_has_the_expected_sections(monkeypatch):
-    monkeypatch.setattr(
-        "youmudow.services.diagnostics_service.get_ytdlp_version", lambda: "2026.01.01"
-    )
+    monkeypatch.setattr("youmudow.app.diagnostics.get_ytdlp_version", lambda: "2026.01.01")
     report = build_report(log_tail="line1", config={"format": "mp3", "cookies_file": "/secret"})
     for needle in ("YouMuDow", "Python", "yt-dlp", "ffmpeg", "cookie", "line1"):
         assert needle.lower() in report.lower()
@@ -54,9 +52,7 @@ def test_redact_config_replaces_every_sensitive_value():
 
 
 def test_config_section_is_valid_json(monkeypatch):
-    monkeypatch.setattr(
-        "youmudow.services.diagnostics_service.get_ytdlp_version", lambda: "2026.01.01"
-    )
+    monkeypatch.setattr("youmudow.app.diagnostics.get_ytdlp_version", lambda: "2026.01.01")
     report = build_report(log_tail="", config={"format": "mp3"})
     config_block = report.split("Config\n", 1)[1]
     assert json.loads(config_block.split("Log tail", 1)[0])["format"] == "mp3"

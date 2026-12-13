@@ -194,7 +194,7 @@ class TestBuildArgs:
 
     def test_js_runtime_flag_added_when_node_detected(self, adapter):
         with patch(
-            "youmudow.services.environment_service.js_runtimes_flag",
+            "youmudow.adapters.ytdlp_args.js_runtimes_flag",
             return_value=["--js-runtimes", "node"],
         ):
             args = build_base_args(adapter.config, make_video(file_format="mp3"))
@@ -202,7 +202,7 @@ class TestBuildArgs:
         assert args[args.index("--js-runtimes") + 1] == "node"
 
     def test_js_runtime_flag_omitted_when_no_runtime(self, adapter):
-        with patch("youmudow.services.environment_service.js_runtimes_flag", return_value=[]):
+        with patch("youmudow.adapters.ytdlp_args.js_runtimes_flag", return_value=[]):
             args = build_base_args(adapter.config, make_video(file_format="mp3"))
         assert "--js-runtimes" not in args
 

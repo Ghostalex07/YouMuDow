@@ -20,44 +20,15 @@ import sys
 import threading
 from collections.abc import Callable
 
+from youmudow.adapters.js_runtime import detect_js_runtime
 from youmudow.adapters.ytdlp_process import run_capture
 
 logger = logging.getLogger(__name__)
 
-# Ordered by preference, as ``(binary on PATH, yt-dlp runtime name)`` pairs.
-# ``deno`` is enabled by yt-dlp by default, so only node/quickjs need an explicit
-# ``--js-runtimes`` flag. QuickJS ships a binary named ``qjs`` but yt-dlp only
-# accepts the runtime key ``quickjs``, so the two names must not be conflated.
-JS_RUNTIMES: tuple[tuple[str, str], ...] = (
-    ("deno", "deno"),
-    ("node", "node"),
-    ("quickjs", "quickjs"),
-    ("qjs", "quickjs"),
-    ("bun", "bun"),
-)
-
+# The JS runtime table and the ``--js-runtimes`` flag live in ``adapters`` so
+# the argument builder does not have to depend on services.
 _EJS_MODULE = "yt_dlp_ejs"
 _PIP_TARGET = "yt-dlp[default]"
-
-
-def detect_js_runtime() -> str | None:
-    """Return the yt-dlp runtime name of the first supported JS runtime on PATH."""
-    for binary, runtime in JS_RUNTIMES:
-        if shutil.which(binary):
-            return runtime
-    return None
-
-
-def js_runtimes_flag() -> list[str]:
-    """Return the ``--js-runtimes`` args for the detected runtime.
-
-    Empty when no runtime is found or when the runtime is deno (already enabled
-    by yt-dlp by default).
-    """
-    runtime = detect_js_runtime()
-    if runtime and runtime != "deno":
-        return ["--js-runtimes", runtime]
-    return []
 
 
 def is_ejs_installed() -> bool:
