@@ -24,6 +24,7 @@ class TestAppController:
         svc.get_metadata.return_value = None
         svc.get_playlist.return_value = []
         dl = Mock()
+        dl.queued_videos.return_value = []
         dl.get_queue.return_value = []
         dl.queue_size = 0
         dl.is_running = False
@@ -95,6 +96,14 @@ class TestAppController:
         controller.stop_downloads()
         controller._download_service.stop.assert_called_once()
 
+    def test_stop_downloads_resyncs_the_requeued_videos(self, controller):
+        requeued = Video(title="v", url="https://x.test/v")
+        controller._download_service.queued_videos.return_value = [requeued]
+
+        controller.stop_downloads()
+
+        controller._state_manager.requeue_interrupted.assert_called_once_with([requeued])
+
     def test_clear_queue(self, controller):
         controller.clear_queue()
         controller._state_manager.clear_queue.assert_called_once()
@@ -141,6 +150,7 @@ class TestControllerSearchFlows:
         svc.get_metadata.return_value = None
         svc.get_playlist.return_value = []
         dl = Mock()
+        dl.queued_videos.return_value = []
         ts = Mock()
         sm = Mock()
         hist = Mock()
@@ -342,6 +352,7 @@ class TestControllerSearchFlows:
 
     def test_set_max_concurrent_reaches_the_download_service(self):
         dl = Mock()
+        dl.queued_videos.return_value = []
         c = AppController(
             search_service=Mock(),
             download_service=dl,
@@ -354,6 +365,7 @@ class TestControllerSearchFlows:
 
     def test_reset_preserves_output_path(self):
         dl = Mock()
+        dl.queued_videos.return_value = []
         dl.get_output_path.return_value = Path("/preserved/output")
         c = AppController(
             search_service=Mock(),
@@ -386,6 +398,7 @@ class TestControllerCallbacks:
     def controller(self):
         svc = Mock()
         dl = Mock()
+        dl.queued_videos.return_value = []
         ts = Mock()
         sm = Mock()
         hist = Mock()

@@ -342,3 +342,78 @@ def test_oversized_body_is_rejected(server):
     status, _payload = call(base, "POST", "/api/downloads", body=big)
 
     assert status == 400
+
+
+def test_a_client_that_sends_headers_too_slowly_is_disconnected(server, monkeypatch):
+    import socket
+
+    from youmudow.server import _Handler
+
+    monkeypatch.setattr(_Handler, "timeout", 0.2)
+    base, *_ = server
+    host, port = base.removeprefix("http://").split(":")
+
+    with socket.create_connection((host, int(port)), timeout=5) as client:
+        client.sendall(b"GET /api/health HTTP/1.1\r\n")
+        client.settimeout(5)
+        assert client.recv(1) == b""
+
+
+def test_the_server_refuses_connections_beyond_the_cap(server):
+    from unittest.mock import Mock
+
+    from youmudow.server import MAX_CONNECTIONS, DownloadHTTPServer
+
+    _base, service, store, config, _folder = server
+    httpd = DownloadHTTPServer(("127.0.0.1", 0), service, "secret", store, config)
+    try:
+        for _ in range(MAX_CONNECTIONS):
+            assert httpd._connections.acquire(blocking=False)
+        client = Mock()
+        httpd.process_request(client, ("203.0.113.7", 1234))
+        client.close.assert_called_once()
+    finally:
+        for _ in range(MAX_CONNECTIONS):
+            httpd._connections.release()
+        httpd.server_close()
+
+
+def test_finishing_a_connection_releases_its_slot(server):
+    from unittest.mock import Mock
+
+    from youmudow.server import MAX_CONNECTIONS, DownloadHTTPServer
+
+    _base, service, store, config, _folder = server
+    httpd = DownloadHTTPServer(("127.0.0.1", 0), service, "secret", store, config)
+    try:
+        assert httpd._connections.acquire(blocking=False)
+        httpd.shutdown_request(Mock())
+        # The slot came back: all MAX_CONNECTIONS are available again.
+        for _ in range(MAX_CONNECTIONS):
+            assert httpd._connections.acquire(blocking=False)
+    finally:
+        for _ in range(MAX_CONNECTIONS):
+            httpd._connections.release()
+        httpd.server_close()
+
+
+def test_a_terminal_event_displaces_a_queued_progress(server):
+    from youmudow.server import DownloadHTTPServer
+
+    _base, service, store, config, _folder = server
+    httpd = DownloadHTTPServer(("127.0.0.1", 0), service, "secret", store, config)
+    try:
+        subscriber = httpd.subscribe()
+        for _ in range(200):
+            subscriber.put_nowait({"event": "PROGRESS", "progress": 1})
+        assert subscriber.full()
+
+        httpd.broadcast({"event": "COMPLETED", "title": "done"})
+
+        drained = []
+        while not subscriber.empty():
+            drained.append(subscriber.get_nowait())
+        assert drained[-1] == {"event": "COMPLETED", "title": "done"}
+        assert len(drained) == 200
+    finally:
+        httpd.server_close()

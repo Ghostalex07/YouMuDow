@@ -281,12 +281,9 @@ class DownloadService:
             videos = load_queue(self._queue_file)
         else:
             return 0
-        restored = 0
-        for video in videos:
-            if self._is_known(video):
-                continue
-            self._queue.add(video)
-            restored += 1
+        with self._lock:
+            added = self._queue.add_many_if_new(videos, self._active_downloads.values())
+        restored = len(added)
         if restored:
             logger.info("Restored %s queued download(s)", restored)
             self._persist_queue()
@@ -295,19 +292,28 @@ class DownloadService:
         return restored
 
     def add_to_queue(self, video: Video) -> None:
-        if self._is_known(video):
-            # A duplicate would download twice and emit two terminal events for
-            # one URL; a finished download is no longer "known".
+        # Check and append under one lock: a duplicate would download twice and
+        # emit two terminal events for one URL. A finished download is no longer
+        # "known", so it may be queued again.
+        with self._lock:
+            added = self._queue.add_if_new(video, self._active_downloads.values())
+        if not added:
             logger.debug("Ignoring duplicate queue entry for %s", video.url)
             return
-        self._queue.add(video)
         self._persist_queue()
         self._queue_event.set()
         self._emit_event(DownloadEvent(type=DownloadEventType.QUEUED, video=video))
 
     def add_multiple(self, videos: list[Video]) -> None:
-        for video in videos:
-            self.add_to_queue(video)
+        """Queue many videos at once: one lock, one pass, one persist."""
+        with self._lock:
+            added = self._queue.add_many_if_new(videos, self._active_downloads.values())
+        if not added:
+            return
+        self._persist_queue()
+        self._queue_event.set()
+        for video in added:
+            self._emit_event(DownloadEvent(type=DownloadEventType.QUEUED, video=video))
 
     def _is_known(self, video: Video) -> bool:
         """True when a video with the same URL is queued or active."""

@@ -42,7 +42,7 @@ from youmudow.domain.enums import DownloadStatus
 from youmudow.domain.exceptions import YtDlpError
 from youmudow.domain.formats import FormatInfo, parse_formats
 from youmudow.domain.models import Video
-from youmudow.domain.validators import sanitize_filename
+from youmudow.domain.validators import is_valid_url, sanitize_filename
 
 logger = logging.getLogger(__name__)
 
@@ -362,6 +362,13 @@ class YtdlpAdapter:
     ) -> Video:
         """Download ``video`` into ``output_path``, with retries and cancel support."""
         output_path.mkdir(parents=True, exist_ok=True)
+        if not is_valid_url(video.url):
+            # Last line of defence: a URL is appended to yt-dlp's argv as one
+            # entry, so a value that looks like an option must never get there.
+            video.status = DownloadStatus.ERROR
+            video.error_message = "Download failed: unsupported URL"
+            self._log(f"[ERROR] Refusing unsupported URL: {video.url!r}")
+            return video
         video.status = DownloadStatus.DOWNLOADING
         video.path = output_path
         self._last_destination = None

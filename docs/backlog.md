@@ -7,7 +7,37 @@
 > durante el trabajo. No es una lista de deseos: todo lo marcado como **verificado**
 > se comprobó en el código o en una ejecución real.
 
-## Estado actual (2026-12-10) — leer esto primero
+## Estado actual (2026-12-13) — leer esto primero
+
+> Base: release 1.31.5 (A1–A3 entraron antes, en el PR #87). La suite y la
+> cobertura se comprueban al cerrar cada tanda; `ruff`/`mypy` limpios.
+>
+> **Hecho desde el estado de 2026-12-10:**
+>
+> - **A4**: `DownloadQueue.add_many_if_new()` encola un lote en una pasada
+>   O(n) y `DownloadService.add_multiple()` persiste y notifica una sola vez.
+> - **A5**: `DownloadQueue.add_if_new()` comprueba y añade bajo el mismo lock;
+>   dos hilos que añaden la misma URL producen una sola entrada.
+> - **A6**: `queue_store.video_from_dict()` descarta URLs que no sean http(s) y
+>   `YtdlpAdapter.download()` rechaza cualquier URL no soportada antes de
+>   construir el argv.
+> - **A7**: el servidor HTTP aplica `CLIENT_TIMEOUT = 30 s` a cada socket y
+>   limita a 64 las conexiones simultáneas.
+> - **B1**: `StateManager.requeue_interrupted()` devuelve a la cola los vídeos
+>   que el servicio reencola tras un Stop, sin duplicar filas.
+> - **B2**: un evento terminal (COMPLETED/ERROR/CANCELLED) desplaza un progreso
+>   cuando la cola SSE está llena, en vez de perderse.
+> - **B8**: CI y release usan acciones con Node 24 (`checkout@v5`,
+>   `setup-python@v6`, `upload-artifact@v6`, `download-artifact@v7`,
+>   `action-gh-release@v3`).
+> - **B9**: README, README.es y SECURITY describen Linux/Windows, SQLite como
+>   almacén activo y las versiones 1.31.x; macOS y los JSON ya no se anuncian.
+>
+> **Siguen pendientes:** B3–B7, B10, C1–C7 y P4. Las secciones de abajo
+> conservan su descripción original; comprobar el estado en este bloque antes
+> de ponerse con una.
+
+## Estado anterior (2026-12-10) — histórico
 
 > Base: `main` @ `a6ef514` (release 1.31.4). Suite: 1.248+ tests, cobertura de
 > ramas 88,37 %, `ruff`/`mypy` limpios, `pip-audit` sin CVEs conocidos.

@@ -2,6 +2,48 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.31.5] - 2026-12-13
+
+### Fixed
+
+- Closing the app no longer freezes the interface: the shutdown runs on its
+  own thread, keeps Tk processing events, shows "Closing application..." and
+  destroys the window only when the services have finished
+- A settings save that fails during shutdown is logged instead of aborting the
+  close
+- Tk is never touched from worker threads: notifications go through a
+  thread-safe queue drained on the main thread, with strict FIFO order and no
+  callbacks after the window is destroyed
+- Download subprocesses are registered and terminated on stop: stopping the
+  queue kills its own yt-dlp/ffmpeg children without touching an in-flight
+  search or update check
+- `stop()` waits once for all workers instead of once per worker, and escalates
+  to terminating the survivors' processes
+- Enqueuing a batch is linear instead of O(n^2); adding the same URL from two
+  threads now queues it once
+- Stopping downloads resyncs the UI with the videos the service requeued
+- A terminal SSE event is delivered even when the subscriber queue is full,
+  so a completed download is no longer lost
+- The JSON history deduplicates against the whole list and no longer loses a
+  snapshot when two threads notify at once
+
+### Security
+
+- URLs loaded from the persisted queue must be http(s); argument-like values
+  are dropped before they can reach yt-dlp's argv, and the adapter refuses any
+  unsupported URL it is asked to download
+- The HTTP API applies a 30 s socket timeout and caps concurrent connections
+  at 64, closing excess sockets instead of letting them hang
+
+### Changed
+
+- Release builds and documentation cover Linux and Windows only (macOS was
+  already untested and is no longer promised)
+- CI actions moved to Node 24-ready majors (`checkout@v5`, `setup-python@v6`,
+  `upload-artifact@v6`, `download-artifact@v7`, `action-gh-release@v3`)
+- The docs describe SQLite as the active store; `queue.json` and
+  `history.json` are documented as legacy files imported once
+
 ## [1.31.4] - 2026-12-09
 
 ### Fixed

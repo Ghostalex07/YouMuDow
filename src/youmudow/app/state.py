@@ -252,6 +252,28 @@ class StateManager:
             self._state = AppState.IDLE
         self._notify_change()
 
+    def requeue_interrupted(self, videos: list[Video]) -> None:
+        """Show downloads the service kept for the next run.
+
+        ``stop_all`` leaves the cancelled attempts as failed rows; the service
+        meanwhile puts them back in its pending queue. Without this the queue
+        panel would show them as failed and the download would look lost until
+        the next event.
+        """
+        if not videos:
+            return
+        with self._lock:
+            for video in videos:
+                for finished in (self._completed_downloads, self._failed_downloads):
+                    index = find_entry_index(finished, video)
+                    if index >= 0:
+                        finished.pop(index)
+                self._assign_queue_id(video)
+                video.status = DownloadStatus.READY
+                if not self._queue.is_known(self._active_downloads, video):
+                    self._queue.add(video)
+        self._notify_change()
+
     def on_change(self, callback: Callable[[AppStateData], None]) -> None:
         with self._lock:
             self._change_callbacks.append(callback)

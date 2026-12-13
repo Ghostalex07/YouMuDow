@@ -52,13 +52,13 @@ A modern music & video downloader with real-time progress, persistent configurat
 - System notifications on completion
 - Clipboard URL detection on startup
 - `youmudow-cli` for headless downloads and searches
-- Cross-platform: Linux, macOS, Windows
+- Cross-platform: Linux and Windows
 
 ## Requirements
 
 - Python 3.10+
 - [ffmpeg](https://ffmpeg.org/download.html) (required by yt-dlp for audio conversion)
-- tkinter (included with Python on Windows/macOS; install `python3-tk` on Linux)
+- tkinter (included with Python on Windows; install `python3-tk` on Linux)
 
 ## Installation
 
@@ -84,7 +84,6 @@ Download the latest release from the [Releases page](https://github.com/Ghostale
 |----------|---------|
 | Debian/Ubuntu | `sudo apt install ffmpeg` |
 | Fedora | `sudo dnf install ffmpeg` |
-| macOS | `brew install ffmpeg` |
 | Windows | Download from [ffmpeg.org](https://ffmpeg.org/download.html) and add to PATH |
 
 ## Usage
@@ -189,20 +188,19 @@ Settings live in the OS config directory as JSON:
 | File | Contents |
 |---|---|
 | `config.json` | format, quality, output folder, `playlist_limit`, `max_retries`, `minimize_to_tray`, theme, cookies, search history |
-| `queue.json` | the pending queue, restored on the next start |
-| `history.json` | download history |
-| `youmudow.db` | SQLite library: history, pending queue, subscriptions |
+| `youmudow.db` | SQLite library: download history, pending queue and subscriptions (WAL mode) |
 | `youmudow.log` | application log (rotates at 5 MB, three backups) |
 
-On Linux that is `~/.config/youmudow`, on Windows `%APPDATA%\YouMuDow`, on
-macOS `~/Library/Application Support/youmudow`. Cookie paths and browser
-profiles are never written to `queue.json`.
+`queue.json` and `history.json` belong to older versions: they are imported
+into `youmudow.db` once on first start and then left untouched.
+
+On Linux that is `~/.config/youmudow`, on Windows `%APPDATA%\YouMuDow`.
+Cookie paths and browser profiles are never written to the queue.
 
 ## Troubleshooting
 
-- **Gatekeeper / SmartScreen warning** — the binaries are not code-signed, so
-  macOS and Windows show a first-run prompt. On macOS, right-click the app and
-  choose Open once; on Windows, "More info" then "Run anyway".
+- **SmartScreen warning** — the Windows binaries are not code-signed, so the
+  first launch shows a prompt: choose "More info" and then "Run anyway".
 - **No tray icon on Linux** — the tray needs a status-notifier host (most
   desktops have one; GNOME needs the AppIndicator extension). Without it the
   app logs a line and keeps working normally.
@@ -254,7 +252,7 @@ python scripts/package.py        # → dist/YouMuDow-<platform>.zip
 python scripts/package.py --version 1.2.0  # → dist/YouMuDow-1.2.0-<platform>.zip
 ```
 
-The release workflow builds for Linux, Windows, and macOS automatically when you push a version tag.
+The release workflow builds for Linux and Windows automatically when you push a version tag.
 
 ## Contributing
 

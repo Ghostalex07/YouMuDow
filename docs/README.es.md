@@ -109,5 +109,4 @@ al ejecutable, todo (ajustes, base de datos, caché y registro) se guarda en
   entorno y configuración redactada. Es lo primero que conviene mirar.
 - Si YouTube pide iniciar sesión, configura cookies en las opciones o usa
   `--cookies cookies.txt` en la CLI.
-- Los binarios no están firmados: macOS y Windows muestran un aviso la primera
-  vez.
+- Los binarios no están firmados: Windows muestra un aviso la primera vez.
