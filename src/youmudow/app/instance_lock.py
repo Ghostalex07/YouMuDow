@@ -28,6 +28,23 @@ class InstanceBusy(RuntimeError):
     """Another YouMuDow process already holds the profile lock."""
 
 
+def _lock_windows(fd: int) -> None:
+    """Lock the first byte of ``fd``, creating it if the file is still empty.
+
+    The byte must exist before ``msvcrt.locking`` covers it, but writing it
+    again would touch the range a first instance already locked: on Windows
+    that raises ``PermissionError`` instead of the expected ``InstanceBusy``.
+    """
+    api = _windows_api()
+    if os.fstat(fd).st_size == 0:
+        os.write(fd, b"y")
+    os.lseek(fd, 0, os.SEEK_SET)
+    try:
+        api.locking(fd, api.LK_NBLCK, 1)
+    except OSError as exc:
+        raise InstanceBusy("another YouMuDow instance is already running") from exc
+
+
 class InstanceLock:
     """An exclusive, non-blocking lock on ``path``."""
 
@@ -44,15 +61,8 @@ class InstanceLock:
             fd = os.open(self._path, os.O_RDWR | os.O_CREAT, 0o600)
             try:
                 if os.name == "nt":
-                    api = _windows_api()
-
                     # msvcrt locks a byte range from the current position.
-                    os.write(fd, b"y")
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    try:
-                        api.locking(fd, api.LK_NBLCK, 1)
-                    except OSError as exc:
-                        raise InstanceBusy("another YouMuDow instance is already running") from exc
+                    _lock_windows(fd)
                 else:
                     import fcntl
 
