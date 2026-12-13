@@ -146,7 +146,7 @@ def test_stopping_requeues_the_active_download(tmp_path):
             return video
 
     service = DownloadService(adapter=SlowAdapter(), queue_file=path)
-    service.add_to_queue(Video(title="A", url="https://x/a"))
+    service.add_to_queue(Video(title="A", url="https://x.test/a"))
     service.start()
     assert started.wait(2.0)
     service.stop()

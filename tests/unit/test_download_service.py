@@ -1713,3 +1713,50 @@ def test_start_reopens_the_events_after_a_stop():
         assert seen, "a restarted service must deliver events again"
     finally:
         service.stop(timeout=0.1)
+
+
+# --- A4/A5: batch enqueueing is linear and duplicate-safe -------------------
+
+
+def test_add_multiple_is_linear_and_deduplicates_in_one_pass(download_service):
+    events = []
+    download_service.on_event(lambda event: events.append(event))
+    persisted = []
+    download_service._persist_queue = lambda: persisted.append(1)
+
+    videos = [Video(title=str(i), url=f"https://x.test/{i}") for i in range(1000)]
+    videos += [Video(title="dup", url="https://x.test/0") for _ in range(1000)]
+
+    started = time.monotonic()
+    download_service.add_multiple(videos)
+    elapsed = time.monotonic() - started
+
+    assert download_service.queue_size == 1000
+    assert elapsed < 0.5, f"add_multiple took {elapsed:.2f}s: the O(n^2) path is back"
+    assert len(persisted) == 1
+    assert sum(1 for e in events if e.type is DownloadEventType.QUEUED) == 1000
+
+
+def test_two_threads_adding_the_same_url_queue_it_once(download_service, monkeypatch):
+    from youmudow.services.download_queue import DownloadQueue
+
+    barrier = threading.Barrier(2)
+
+    def slow_has_url(_self, _url):
+        # Widen the check-then-add window the old implementation had.
+        barrier.wait(timeout=2)
+        return False
+
+    monkeypatch.setattr(DownloadQueue, "has_url", slow_has_url)
+    video = Video(title="same", url="https://x.test/same")
+
+    threads = [
+        threading.Thread(target=download_service.add_to_queue, args=(video,)) for _ in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+
+    assert all(not thread.is_alive() for thread in threads)
+    assert download_service.queue_size == 1

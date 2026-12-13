@@ -19,8 +19,8 @@ You should receive a response within 7 days.
 
 | Version | Supported |
 |---------|-----------|
-| 1.2.x   | Yes       |
-| < 1.2   | No        |
+| 1.31.x  | Yes       |
+| < 1.31  | No        |
 
 ## Scope
 

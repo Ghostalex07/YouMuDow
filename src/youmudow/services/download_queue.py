@@ -69,6 +69,40 @@ class DownloadQueue:
         with self._lock:
             return any(item.url == url for item in self._queue)
 
+    def add_if_new(self, video: Video, active: Iterable[Video]) -> bool:
+        """Append ``video`` unless its URL is already queued or active.
+
+        The check and the append happen under one lock, so two threads adding
+        the same URL cannot both win the race.
+        """
+        with self._lock:
+            if any(item.url == video.url for item in self._queue):
+                return False
+            if any(item.url == video.url for item in active):
+                return False
+            video.status = DownloadStatus.QUEUED
+            self._queue.append(video)
+            return True
+
+    def add_many_if_new(self, videos: Iterable[Video], active: Iterable[Video]) -> list[Video]:
+        """Append every new URL in one pass, returning the entries added.
+
+        Uses a URL set so enqueueing a playlist is O(n) instead of scanning the
+        whole queue for each entry.
+        """
+        active_urls = {item.url for item in active}
+        added: list[Video] = []
+        with self._lock:
+            seen = {item.url for item in self._queue} | active_urls
+            for video in videos:
+                if video.url in seen:
+                    continue
+                seen.add(video.url)
+                video.status = DownloadStatus.QUEUED
+                self._queue.append(video)
+                added.append(video)
+        return added
+
     def is_known(self, active: Iterable[Video], video: Video) -> bool:
         """True when a video with the same URL is queued or actively downloading."""
         if self.has_url(video.url):

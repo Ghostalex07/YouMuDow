@@ -14,6 +14,7 @@ from typing import Any
 
 from youmudow.domain.enums import DownloadStatus
 from youmudow.domain.models import DownloadOptions, Video
+from youmudow.domain.validators import is_valid_url
 from youmudow.services.persistence import write_atomic
 
 logger = logging.getLogger(__name__)
@@ -41,6 +42,12 @@ def video_from_dict(data: dict[str, Any]) -> Video | None:
     """Rebuild a queued video, or None when the entry cannot be trusted."""
     url = data.get("url")
     if not isinstance(url, str) or not url.strip():
+        return None
+    # The URL ends up as a bare argv entry for yt-dlp: anything that is not an
+    # http(s) URL (e.g. "--exec=...") could be parsed as an option, so a
+    # tampered queue file must not be trusted.
+    if not is_valid_url(url):
+        logger.warning("Ignoring queued video with an unsupported URL: %r", url)
         return None
     raw_options = data.get("options")
     try:

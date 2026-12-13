@@ -493,6 +493,7 @@ class AppController:
     def stop_downloads(self) -> None:
         self._download_service.stop()
         self._state_manager.stop_all()
+        self._state_manager.requeue_interrupted(self._download_service.queued_videos())
 
     def close(self) -> None:
         """Release the library store and take down any child process left."""

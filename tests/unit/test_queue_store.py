@@ -96,3 +96,14 @@ def test_unwritable_queue_file_does_not_break_enqueueing(tmp_path):
     service = DownloadService(adapter=FakeAdapter(), queue_file=path, default_output_path=tmp_path)
     service.add_to_queue(Video(title="A", url="https://x.test/a"))
     assert service.queue_size == 1
+
+
+def test_an_argument_like_url_is_dropped_on_load(tmp_path):
+    path = tmp_path / "queue.json"
+    path.write_text(
+        '[{"title": "evil", "url": "--exec=touch /tmp/pwned"},'
+        ' {"title": "ok", "url": "https://x.test/1"}]',
+        encoding="utf-8",
+    )
+
+    assert [v.title for v in load_queue(path)] == ["ok"]

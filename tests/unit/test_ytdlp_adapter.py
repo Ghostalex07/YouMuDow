@@ -1669,3 +1669,20 @@ def test_get_playlist_videos_forwards_the_cancel_event():
         adapter.get_playlist_videos("https://yew.test/playlist?list=abc", cancel_event=event)
 
     assert run.call_args.kwargs["cancel_event"] is event
+
+
+class TestUnsupportedUrlGuard:
+    def test_download_refuses_a_url_that_is_not_http(self, adapter, tmp_path):
+        from unittest.mock import patch
+
+        from youmudow.domain.enums import DownloadStatus
+        from youmudow.domain.models import Video
+
+        video = Video(title="evil", url="--exec=touch /tmp/pwned")
+
+        with patch("youmudow.adapters.ytdlp_adapter.run_process") as run:
+            result = adapter.download(video, tmp_path)
+
+        assert result.status is DownloadStatus.ERROR
+        assert "unsupported" in (result.error_message or "").lower()
+        run.assert_not_called()

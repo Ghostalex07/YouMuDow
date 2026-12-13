@@ -436,3 +436,27 @@ def test_stop_all_keeps_cancelled_rows_visible():
     snap = sm.get_snapshot()
     assert snap.active_downloads == []
     assert any(e.url == "u" for e in snap.failed_downloads)
+
+
+def test_requeue_interrupted_moves_the_row_back_to_the_queue():
+    sm = StateManager()
+    v = Video(title="v", url="https://x.test/v")
+    sm.start_download(v)
+    sm.stop_all()
+    assert any(e.url == v.url for e in sm.get_snapshot().failed_downloads)
+
+    v.status = DownloadStatus.READY
+    sm.requeue_interrupted([v])
+
+    snap = sm.get_snapshot()
+    assert [e.url for e in snap.queue] == ["https://x.test/v"]
+    assert not [e for e in snap.failed_downloads if e.url == v.url]
+    assert v.status is DownloadStatus.QUEUED
+
+
+def test_requeue_interrupted_does_not_duplicate_an_already_queued_url():
+    sm = StateManager()
+    v = Video(title="v", url="https://x.test/v")
+    sm.add_to_queue(v)
+    sm.requeue_interrupted([v])
+    assert len(sm.get_snapshot().queue) == 1

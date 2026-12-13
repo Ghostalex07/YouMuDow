@@ -10,10 +10,12 @@ import json
 import logging
 import queue
 import secrets
+import socket
 import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import cast
 from urllib.parse import urlparse
 
 from youmudow import __version__
@@ -61,8 +63,19 @@ def _video_summary(video: Video) -> dict[str, object]:
     }
 
 
+# A stalled client must not hold a handler thread (or a connection slot)
+# forever: BaseHTTPRequestHandler applies this as the socket timeout.
+CLIENT_TIMEOUT = 30.0
+# Terminal events are the ones a stalled SSE client cannot afford to miss.
+TERMINAL_EVENTS = frozenset({"COMPLETED", "ERROR", "CANCELLED"})
+# Bounded number of simultaneous HTTP connections, so a flood cannot exhaust
+# threads or file descriptors. SSE clients hold one until they disconnect.
+MAX_CONNECTIONS = 64
+
+
 class _Handler(BaseHTTPRequestHandler):
     server: "DownloadHTTPServer"
+    timeout = CLIENT_TIMEOUT
 
     def log_message(self, fmt: str, *args: object) -> None:
         logger.debug("http %s - %s", self.address_string(), fmt % args)
@@ -393,10 +406,46 @@ class DownloadHTTPServer(ThreadingHTTPServer):
         self.store = store
         self.config = config
         self.stopping = threading.Event()
+        self._connections = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self._subscribers: set[queue.Queue] = set()
         self._subscribers_lock = threading.Lock()
         self._next_queue_id = 1
         self._id_lock = threading.Lock()
+
+    def process_request(
+        self,
+        request: socket.socket | tuple[bytes, socket.socket],
+        client_address: tuple[str, int],
+    ) -> None:
+        """Serve a connection only while a slot is free; refuse the rest.
+
+        ``ThreadingHTTPServer`` always hands over a TCP socket; the union in the
+        signature is what ``socketserver`` declares, and the cast is safe for
+        this server.
+        """
+        connection = cast("socket.socket", request)
+        if not self._connections.acquire(blocking=False):
+            logger.warning(
+                "Refusing connection from %s: %d connections already open",
+                client_address,
+                MAX_CONNECTIONS,
+            )
+            try:
+                connection.close()
+            except OSError:
+                pass
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._connections.release()
+            raise
+
+    def shutdown_request(self, request: socket.socket | tuple[bytes, socket.socket]) -> None:
+        try:
+            super().shutdown_request(request)
+        finally:
+            self._connections.release()
 
     def next_queue_id(self) -> int:
         """Return a fresh, unique queue id for the lifetime of this server."""
@@ -418,12 +467,24 @@ class DownloadHTTPServer(ThreadingHTTPServer):
     def broadcast(self, payload: dict[str, object]) -> None:
         with self._subscribers_lock:
             subscribers = list(self._subscribers)
+        terminal = payload.get("event") in TERMINAL_EVENTS
         for subscriber in subscribers:
             try:
                 subscriber.put_nowait(payload)
             except queue.Full:
-                # A stalled client must not block the downloader.
-                pass
+                # A stalled client must not block the downloader, but it must
+                # still learn that a download finished: make room by dropping
+                # the oldest progress event instead of the terminal one.
+                if not terminal:
+                    continue
+                try:
+                    subscriber.get_nowait()
+                except queue.Empty:
+                    pass
+                try:
+                    subscriber.put_nowait(payload)
+                except queue.Full:
+                    pass
 
     def shutdown(self) -> None:
         self.stopping.set()
