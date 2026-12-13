@@ -352,10 +352,10 @@ def _cmd_history(args: argparse.Namespace, config: AppConfig) -> int:
         return 1
     if getattr(args, "clear", False):
         try:
-            removed = store.clear_history()
+            store.clear_history()
         finally:
             store.close()
-        print(f"Cleared {removed} entr{'y' if removed == 1 else 'ies'}.")
+        print("Download history cleared.")
         return 0
     try:
         if getattr(args, "search_term", None):
@@ -756,10 +756,10 @@ def _queue_add(store: LibraryStore, args: argparse.Namespace) -> int:
             continue
 
     queued = 0
-    rejected = 0
+    rejected: list[str] = []
     for url in args.urls:
         if not is_supported_url(url):
-            rejected += 1
+            rejected.append(url)
             continue
         if url in known:
             continue
@@ -767,10 +767,16 @@ def _queue_add(store: LibraryStore, args: argparse.Namespace) -> int:
         known.add(url)
         queued += 1
     store.replace_queue(payloads)
-    print(
-        f"Queued {queued} URL(s), rejected {rejected}, already queued {len(args.urls) - queued - rejected}."
-    )
-    return 0
+    already_queued = len(args.urls) - queued - len(rejected)
+    if getattr(args, "as_json", False):
+        print(
+            json.dumps({"queued": queued, "rejected": rejected, "already_queued": already_queued})
+        )
+    else:
+        print(f"Queued {queued} URL(s), rejected {len(rejected)}, already queued {already_queued}.")
+        for url in rejected:
+            print(f"Not a supported URL: {url}", file=sys.stderr)
+    return 1 if queued == 0 and rejected else 0
 
 
 def _cmd_queue(args: argparse.Namespace, config: AppConfig) -> int:
@@ -848,7 +854,11 @@ def main(argv: list[str] | None = None) -> int:
     config = AppConfig(path=args.config) if args.config else AppConfig()
     func: CommandFunc = args.func
     try:
-        return func(args, config)
+        try:
+            return func(args, config)
+        except KeyboardInterrupt:
+            print("Interrupted.", file=sys.stderr)
+            return 130
     finally:
         # pip/yt-dlp helpers started by doctor/update/download must not outlive
         # the command that launched them.

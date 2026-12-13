@@ -925,7 +925,7 @@ class TestHistoryClear:
         reopened = _reopen(tmp_path, monkeypatch)
         assert reopened.history() == []
         reopened.close()
-        assert "Cleared" in capsys.readouterr().out
+        assert "Download history cleared." in capsys.readouterr().out
 
 
 class TestUpdateCommand:
@@ -1047,3 +1047,46 @@ def test_subcommands_describe_the_shared_output_flags(capsys):
     out = capsys.readouterr().out
     assert "print yt-dlp chatter" in out
     assert "only print results" in out
+
+
+class TestCliPolish:
+    def test_queue_add_fails_when_nothing_could_be_queued(self, tmp_path, monkeypatch, capsys):
+        from youmudow import paths
+
+        monkeypatch.setattr(paths, "database_file", lambda: tmp_path / "queue.db")
+
+        assert cli.main(["queue", "add", "not-a-url"]) == 1
+        captured = capsys.readouterr()
+        assert "rejected 1" in captured.out.lower()
+        assert "Not a supported URL: not-a-url" in captured.err
+
+    def test_queue_add_can_report_json(self, tmp_path, monkeypatch, capsys):
+        from youmudow import paths
+
+        monkeypatch.setattr(paths, "database_file", lambda: tmp_path / "queue.db")
+
+        assert cli.main(["queue", "add", "https://x.test/a", "--json"]) == 0
+        assert json.loads(capsys.readouterr().out) == {
+            "queued": 1,
+            "rejected": [],
+            "already_queued": 0,
+        }
+
+    def test_history_clear_does_not_print_none(self, tmp_path, monkeypatch, capsys):
+        from youmudow import paths
+
+        monkeypatch.setattr(paths, "database_file", lambda: tmp_path / "history.db")
+
+        assert cli.main(["history", "--clear"]) == 0
+        out = capsys.readouterr().out
+        assert out == "Download history cleared.\n"
+        assert "None" not in out
+
+    def test_ctrl_c_during_a_command_returns_130(self, monkeypatch, capsys):
+        def interrupted(args, config):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(cli, "_cmd_search", interrupted)
+
+        assert cli.main(["search", "anything"]) == 130
+        assert "Interrupted." in capsys.readouterr().err
