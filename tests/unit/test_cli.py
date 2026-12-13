@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import Mock, patch
 
 import pytest
@@ -1138,7 +1139,7 @@ class TestArgumentValidators:
 class _BatchDownloadService:
     """The batch command only needs these three calls."""
 
-    fail_for: set[str] = set()
+    fail_for: ClassVar[set[str]] = set()
 
     def set_max_concurrent(self, _value):
         pass
