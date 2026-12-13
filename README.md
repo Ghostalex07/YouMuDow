@@ -108,6 +108,9 @@ youmudow-cli search "lofi beats" --limit 10 --json
 youmudow-cli history --limit 20 --json
 youmudow-cli queue
 youmudow-cli queue --clear
+youmudow-cli settings get output_path
+youmudow-cli settings set max_retries 3
+youmudow-cli settings list
 youmudow-cli doctor          # check ffmpeg, yt-dlp, folders and the database
 youmudow-cli download "https://www.youtube.com/playlist?list=..." --limit 25
 youmudow-cli download --from-file urls.txt --format mp3 --json

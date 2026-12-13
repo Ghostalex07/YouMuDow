@@ -83,3 +83,32 @@ def test_history_and_about_strings_are_translated():
         "not found",
     ):
         assert key in _ES, f"{key!r} is shown in the UI but has no Spanish translation"
+
+
+def test_every_key_used_with_t_exists_in_the_catalog():
+    """Guard against strings that silently fall back to English."""
+    import ast
+    import pathlib
+
+    from youmudow import i18n_catalog
+
+    missing: list[str] = []
+    root = pathlib.Path(__file__).resolve().parents[2] / "src" / "youmudow"
+    for path in root.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if not isinstance(node.func, ast.Name) or node.func.id != "t":
+                continue
+            if not node.args:
+                continue
+            first = node.args[0]
+            if (
+                isinstance(first, ast.Constant)
+                and isinstance(first.value, str)
+                and first.value not in i18n_catalog._ES
+            ):
+                missing.append(f"{path.relative_to(root)}: {first.value!r}")
+
+    assert missing == []

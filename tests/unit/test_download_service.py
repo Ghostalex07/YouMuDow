@@ -439,8 +439,11 @@ class TestDownloadServiceConcurrency:
     def test_max_concurrent_respected(self, tmp_path):
         adapter = Mock()
 
+        started = threading.Semaphore(0)
+
         def blocking_download(video, *args, **kwargs):
             video.status = DownloadStatus.DONE
+            started.release()
             time.sleep(0.3)
             return video
 
@@ -452,7 +455,8 @@ class TestDownloadServiceConcurrency:
         service.on_complete(completions.append)
         service.start()
 
-        time.sleep(0.1)
+        for _ in range(2):
+            assert started.acquire(timeout=3), "the workers never picked a video up"
         assert service.active_count == 2, (
             f"active_count={service.active_count}, expected 2 (max concurrent)"
         )
@@ -465,7 +469,10 @@ class TestDownloadServiceConcurrency:
     def test_cancel_one_does_not_affect_others(self, tmp_path):
         adapter = Mock()
 
+        started = threading.Semaphore(0)
+
         def blocking_download(video, output_path, progress_callback=None, cancel_event=None):
+            started.release()
             if cancel_event is not None and cancel_event.wait(0.4):
                 video.status = DownloadStatus.CANCELLED
                 return video
@@ -485,7 +492,8 @@ class TestDownloadServiceConcurrency:
 
         service.on_event(hook)
         service.start()
-        time.sleep(0.2)
+        for _ in range(2):
+            assert started.acquire(timeout=3), "the workers never picked a video up"
 
         service.cancel_video(v0)
         assert self._wait_for(

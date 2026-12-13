@@ -81,6 +81,8 @@ youmudow-cli library scan ~/Music --import     # añade lo que falte
 youmudow-cli library stats                     # formatos, canales y meses
 youmudow-cli library duplicates --delete       # borra copias repetidas
 youmudow-cli settings --set max_retries=3
+youmudow-cli settings get output_path
+youmudow-cli settings list
 youmudow-cli doctor --output informe.txt
 youmudow-cli completion bash                   # autocompletado
 ```

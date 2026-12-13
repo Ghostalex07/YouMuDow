@@ -69,10 +69,7 @@ class TestAppController:
     def test_search_url_calls_get_metadata(self, controller):
         url = "https://youtube.com/watch?v=test"
         controller.search_url(url)
-        import time
-
-        time.sleep(0.1)
-        controller._search_service.get_metadata.assert_called()
+        _wait_until(lambda: controller._search_service.get_metadata.called)
 
     def test_enqueue(self, controller):
         v = Video(title="Test", url="url")

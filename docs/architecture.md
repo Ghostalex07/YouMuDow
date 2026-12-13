@@ -127,6 +127,10 @@ Tkinter interface. No business logic lives here; every action is delegated to
 - `window.py` — `MainWindow`: composition and wiring of the notebook tabs and
   shortcuts; menus, startup checks and side-effecting commands live in the
   modules below.
+- `window_layout.py` — `WindowLayoutMixin`: builds the notebook, the search
+  panel, the log pane and the theme colours.
+- `window_commands.py` — `WindowCommandsMixin`: menu callbacks, library tools
+  and the startup/maintenance commands the window offers.
 - `menubar.py` — builds the menu bar from the callbacks `MainWindow` provides.
 - `startup_checks.py` — startup checks (clipboard, yt-dlp, YouTube environment).
 - `actions.py` — log export, open download folder, about, yt-dlp update and

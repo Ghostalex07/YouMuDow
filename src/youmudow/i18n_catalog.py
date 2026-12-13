@@ -184,6 +184,14 @@ _ES: dict[str, str] = {
     "disk error": "error de disco",
     "unsupported": "no soportado",
     "other error": "otro error",
+    # Appearance and file actions
+    "Larger Text": "Texto más grande",
+    "High Contrast": "Alto contraste",
+    "High contrast on": "Alto contraste activado",
+    "High contrast off": "Alto contraste desactivado",
+    "Text size: {size} (restart to apply)": "Tamaño del texto: {size} (reinicia para aplicar)",
+    "M3U playlist": "Lista M3U",
+    "Could not save the file: {error}": "No se pudo guardar el archivo: {error}",
 }
 
 MESSAGES: dict[str, dict[str, str]] = {"es": _ES}
