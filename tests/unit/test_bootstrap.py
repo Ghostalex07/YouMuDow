@@ -43,12 +43,17 @@ def test_open_library_store_imports_the_legacy_history(tmp_path, legacy):
     assert [entry.title for entry in store.history()] == ["Old"]
 
 
-def test_open_library_store_returns_none_for_a_corrupt_file(tmp_path, legacy):
+def test_open_library_store_recovers_from_a_corrupt_file(tmp_path, legacy):
     directory, queue = legacy
     broken = tmp_path / "youmudow.db"
     broken.write_bytes(b"not a database at all")
 
-    assert open_library_store(broken, legacy_dir=directory, legacy_queue=queue) is None
+    store = open_library_store(broken, legacy_dir=directory, legacy_queue=queue)
+
+    assert store is not None
+    assert store.recovered_from_corruption is True
+    assert store.history() == []
+    assert (tmp_path / "youmudow.db.corrupt").exists()
 
 
 def test_open_library_store_returns_none_when_the_folder_is_missing(tmp_path):

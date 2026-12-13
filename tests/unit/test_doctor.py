@@ -46,6 +46,7 @@ def test_broken_database_is_reported(tmp_path):
     path.write_bytes(b"not a database at all" * 10)
     result = doctor.check_database(path)
     assert result.ok is False
+    assert "was corrupt" in result.detail
 
 
 def test_database_check_counts_downloads(tmp_path):

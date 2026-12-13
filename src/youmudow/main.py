@@ -3,6 +3,7 @@
 import logging
 
 from youmudow.app.config import CONFIG_DIR, AppConfig
+from youmudow.app.instance_lock import InstanceBusy, InstanceLock
 from youmudow.bootstrap import build_services
 from youmudow.i18n import resolve_language, set_language
 from youmudow.logging_config import setup_logging
@@ -20,16 +21,27 @@ def main() -> None:
     )
 
     logger.info("Starting YouMuDow")
-    controller = build_services(config).controller
+    lock = InstanceLock(CONFIG_DIR / "youmudow.lock")
+    try:
+        lock.acquire()
+    except InstanceBusy:
+        logger.error("Another YouMuDow instance is already running; exiting")
+        return
+    try:
+        controller = build_services(config).controller
 
-    output_path = config.output_path
-    output_path.mkdir(parents=True, exist_ok=True)
-    controller.set_output_path(output_path)
-    restored = controller.restore_queue()
+        output_path = config.output_path
+        output_path.mkdir(parents=True, exist_ok=True)
+        controller.set_output_path(output_path)
+        restored = controller.restore_queue()
 
-    debug_mode = config.get("debug_mode", False)
-    window = MainWindow(controller, debug_mode=debug_mode, config=config, restored_count=restored)
-    window.run()
+        debug_mode = config.get("debug_mode", False)
+        window = MainWindow(
+            controller, debug_mode=debug_mode, config=config, restored_count=restored
+        )
+        window.run()
+    finally:
+        lock.release()
 
 
 if __name__ == "__main__":

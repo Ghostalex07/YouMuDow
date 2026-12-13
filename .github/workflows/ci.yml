@@ -61,6 +61,18 @@ jobs:
       - name: Run unit tests
         run: python -m pytest tests/unit -q
 
+      # The Windows runner has a desktop session, so the Tk-backed tests run
+      # without xvfb. Keep this to the stable subset: the full integration
+      # suite is exercised on Linux under xvfb.
+      - name: Run UI integration tests
+        run: >
+          python -m pytest
+          tests/integration/test_window_actions.py
+          tests/integration/test_library_tools.py
+          tests/integration/test_first_run.py
+          tests/integration/test_shutdown.py
+          -q
+
   typecheck:
     name: Type check
     runs-on: ubuntu-latest
@@ -118,6 +130,20 @@ jobs:
       - name: Run tests with coverage
         run: xvfb-run -a pytest tests/ --cov=youmudow --cov-report=term-missing --tb=short
 
+  lockfile:
+    name: Hashed lockfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install from the hashed lockfile
+        run: python -m pip install --require-hashes -r requirements.lock
+
   build:
     name: Build executable
     runs-on: ubuntu-latest
@@ -140,7 +166,10 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Build executable with PyInstaller
-        run: python scripts/build.py
+        run: |
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export PYTHONHASHSEED=0
+          python scripts/build.py
 
       - name: Smoke-test the packaged binary
         run: bash scripts/smoke_binary.sh dist/YouMuDow

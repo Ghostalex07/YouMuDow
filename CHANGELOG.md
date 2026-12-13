@@ -2,6 +2,37 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.31.7] - 2026-12-13
+
+### Added
+
+- A single-instance lock (`youmudow.lock`) so two windows cannot share the same
+  profile, queue and SQLite database
+- SSE clients can reconnect with `Last-Event-ID`; the server replays the last
+  256 events, so a dropped connection does not lose a terminal event
+- `requirements.lock` with hashes, plus a CI job that installs it with
+  `--require-hashes`
+- Opt-in end-to-end tests against the real yt-dlp (`YOUMUDOW_E2E=1`), including
+  a local HTTP download
+- The UI integration suite now also runs on the Windows CI runner
+
+### Security
+
+- The log file and the SQLite database are forced to `0600`
+- `busy_timeout=5000` is set explicitly on the SQLite connection
+
+### Fixed
+
+- A corrupt database is moved aside and recreated instead of preventing the app
+  from starting; history committed before a crash survives the reopen
+- PyInstaller builds export `SOURCE_DATE_EPOCH` and `PYTHONHASHSEED=0` for a
+  more reproducible archive
+
+### Changed
+
+- Minimum branch coverage raised from 87 % to 88 %
+- `license = "MIT"` in SPDX form with `setuptools>=77`
+
 ## [1.31.6] - 2026-12-13
 
 ### Security

@@ -12,6 +12,7 @@ import queue
 import secrets
 import socket
 import threading
+from collections import deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -225,10 +226,17 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Connection", "keep-alive")
         self.end_headers()
+        try:
+            last_event_id = int(self.headers.get("Last-Event-ID", "0"))
+        except ValueError:
+            last_event_id = 0
         subscriber = self.server.subscribe()
         try:
             self.wfile.write(b": ready\n\n")
             self.wfile.flush()
+            missed, highest = self.server.replay_since(last_event_id)
+            for event in missed:
+                self._write_event(event)
             while not self.server.stopping.is_set():
                 try:
                     payload = subscriber.get(timeout=1.0)
@@ -236,12 +244,22 @@ class _Handler(BaseHTTPRequestHandler):
                     self.wfile.write(b": ping\n\n")
                     self.wfile.flush()
                     continue
-                self.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
-                self.wfile.flush()
+                seq = payload.get("seq")
+                if isinstance(seq, int) and seq <= highest:
+                    continue  # already sent by the replay above
+                if isinstance(seq, int):
+                    highest = seq
+                self._write_event(payload)
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
             self.server.unsubscribe(subscriber)
+
+    def _write_event(self, payload: dict[str, object]) -> None:
+        seq = payload.get("seq")
+        prefix = f"id: {seq}\n" if isinstance(seq, int) else ""
+        self.wfile.write(f"{prefix}data: {json.dumps(payload)}\n\n".encode())
+        self.wfile.flush()
 
     def _enqueue(self) -> None:
         body = self._read_body()
@@ -438,6 +456,11 @@ class DownloadHTTPServer(ThreadingHTTPServer):
         self._connections = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self._subscribers: set[queue.Queue] = set()
         self._subscribers_lock = threading.Lock()
+        # A short replay buffer so a reconnecting SSE client can catch up: a
+        # terminal event that happened while it was away is not lost.
+        self._event_seq = 0
+        self._replay: deque[dict[str, object]] = deque(maxlen=256)
+        self._replay_lock = threading.Lock()
         # Queue ids are persisted with the queue, so a restored entry must not
         # collide with the ids handed out in this process.
         restored_ids = [video.queue_id for video in service.queued_videos() if video.queue_id > 0]
@@ -497,12 +520,16 @@ class DownloadHTTPServer(ThreadingHTTPServer):
             self._subscribers.discard(subscriber)
 
     def broadcast(self, payload: dict[str, object]) -> None:
-        with self._subscribers_lock:
-            subscribers = list(self._subscribers)
-        terminal = payload.get("event") in TERMINAL_EVENTS
+        with self._replay_lock:
+            self._event_seq += 1
+            event = {**payload, "seq": self._event_seq}
+            self._replay.append(event)
+            with self._subscribers_lock:
+                subscribers = list(self._subscribers)
+        terminal = event.get("event") in TERMINAL_EVENTS
         for subscriber in subscribers:
             try:
-                subscriber.put_nowait(payload)
+                subscriber.put_nowait(event)
             except queue.Full:
                 # A stalled client must not block the downloader, but it must
                 # still learn that a download finished: make room by dropping
@@ -514,9 +541,21 @@ class DownloadHTTPServer(ThreadingHTTPServer):
                 except queue.Empty:
                     pass
                 try:
-                    subscriber.put_nowait(payload)
+                    subscriber.put_nowait(event)
                 except queue.Full:
                     pass
+
+    def replay_since(self, last_event_id: int) -> tuple[list[dict[str, object]], int]:
+        """Return the buffered events a reconnecting client has not seen yet."""
+        with self._replay_lock:
+            missed: list[dict[str, object]] = []
+            highest = last_event_id
+            for event in self._replay:
+                seq = event.get("seq")
+                if isinstance(seq, int) and seq > last_event_id:
+                    missed.append(event)
+                    highest = seq
+        return missed, highest
 
     def shutdown(self) -> None:
         self.stopping.set()

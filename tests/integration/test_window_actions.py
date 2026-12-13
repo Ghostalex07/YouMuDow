@@ -105,3 +105,23 @@ def test_state_snapshots_are_coalesced_before_rendering(stack, monkeypatch):
         stack.controller.state.set_state(stack.controller.state.state)
     pump(stack.window, lambda: bool(applied), timeout=2.0)
     assert len(applied) < 6
+
+
+def test_a_closing_window_ignores_a_new_search(stack):
+    stack.window._closing = True
+    calls: list[int] = []
+    stack.window._search.start = lambda: calls.append(1)
+
+    stack.window._on_search()
+
+    assert calls == []
+
+
+def test_a_closing_window_ignores_starting_the_queue(stack):
+    stack.window._closing = True
+    calls: list[int] = []
+    stack.controller.start_downloads = lambda: calls.append(1)
+
+    stack.window._on_start_queue()
+
+    assert calls == []

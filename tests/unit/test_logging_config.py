@@ -44,3 +44,13 @@ def test_the_log_file_is_written_and_rotated(reset_logging, tmp_path, monkeypatc
     files = sorted(p.name for p in tmp_path.iterdir())
     assert "youmudow.log" in files
     assert any(name.startswith("youmudow.log.") for name in files)
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="POSIX permissions")
+def test_the_log_file_is_private(reset_logging, tmp_path):
+    import stat
+
+    logging_config.setup_logging(log_dir=tmp_path, level=logging.INFO)
+
+    mode = stat.S_IMODE((tmp_path / logging_config.LOG_FILE_NAME).stat().st_mode)
+    assert mode == 0o600

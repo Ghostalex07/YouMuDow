@@ -1,13 +1,13 @@
 [build-system]
-requires = ["setuptools>=64.0", "wheel"]
+requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "youmudow"
-version = "1.31.6"
+version = "1.31.7"
 description = "Music & Video Downloader - A modern desktop application"
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
 requires-python = ">=3.10"
 authors = [
     {name = "YouMuDow"}
@@ -57,6 +57,7 @@ addopts = "-q"
 markers = [
     "integration: full-stack UI tests, need a display (xvfb-run -a)",
     "perf: timing guards with generous thresholds",
+    "e2e: real yt-dlp runs against the network, opt in with YOUMUDOW_E2E=1",
 ]
 
 [tool.coverage.run]
@@ -65,7 +66,7 @@ branch = true
 concurrency = ["thread"]
 
 [tool.coverage.report]
-fail_under = 87
+fail_under = 88
 skip_covered = true
 show_missing = true
 exclude_also = [

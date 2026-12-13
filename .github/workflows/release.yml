@@ -60,7 +60,10 @@ jobs:
         run: bash scripts/install_tk.sh
 
       - name: Package
-        run: python scripts/package.py --version ${{ github.ref_name }}
+        run: |
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export PYTHONHASHSEED=0
+          python scripts/package.py --version ${{ github.ref_name }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v6
@@ -87,7 +90,10 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Package
-        run: python scripts/package.py --version ${{ github.ref_name }}
+        run: |
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export PYTHONHASHSEED=0
+          python scripts/package.py --version ${{ github.ref_name }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v6
