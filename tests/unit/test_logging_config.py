@@ -54,3 +54,34 @@ def test_the_log_file_is_private(reset_logging, tmp_path):
 
     mode = stat.S_IMODE((tmp_path / logging_config.LOG_FILE_NAME).stat().st_mode)
     assert mode == 0o600
+
+
+def test_setup_logging_is_idempotent(reset_logging):
+    logging_config.setup_logging(level=logging.INFO)
+    handlers = list(reset_logging.handlers)
+
+    logging_config.setup_logging(level=logging.INFO)
+
+    assert reset_logging.handlers == handlers
+
+
+def test_a_log_directory_that_cannot_be_created_is_reported(reset_logging, tmp_path, monkeypatch):
+    def explode(*_args, **_kwargs):
+        raise OSError("permission denied")
+
+    monkeypatch.setattr("pathlib.Path.mkdir", explode)
+
+    logging_config.setup_logging(log_dir=tmp_path / "logs", level=logging.INFO)
+
+    assert logging_config._configured is True
+
+
+def test_a_log_file_that_cannot_be_chmodded_is_still_used(reset_logging, tmp_path, monkeypatch):
+    def explode(*_args, **_kwargs):
+        raise OSError("read-only filesystem")
+
+    monkeypatch.setattr("pathlib.Path.chmod", explode)
+
+    logging_config.setup_logging(log_dir=tmp_path, level=logging.INFO)
+
+    assert any(isinstance(h, logging_config.RotatingFileHandler) for h in reset_logging.handlers)

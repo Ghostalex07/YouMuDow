@@ -112,3 +112,45 @@ def test_every_key_used_with_t_exists_in_the_catalog():
                 missing.append(f"{path.relative_to(root)}: {first.value!r}")
 
     assert missing == []
+
+
+def test_available_languages_keeps_english_first():
+    languages = available_languages()
+    assert next(iter(languages)) == "en"
+    assert languages["es"] == "Español"
+
+
+def test_detection_reads_the_locale_and_falls_back_to_english(monkeypatch):
+    monkeypatch.setenv("LC_ALL", "es_ES.UTF-8")
+    assert detect_system_language() == "es"
+
+    monkeypatch.setenv("LC_ALL", "fr_FR.UTF-8")
+    assert detect_system_language() == "en"
+
+
+def test_detection_uses_lang_when_lc_all_is_unset(monkeypatch):
+    monkeypatch.delenv("LC_ALL", raising=False)
+    monkeypatch.delenv("LC_MESSAGES", raising=False)
+    monkeypatch.setenv("LANG", "es_ES.UTF-8")
+    assert detect_system_language() == "es"
+
+
+def test_detection_survives_a_broken_locale(monkeypatch):
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        monkeypatch.delenv(name, raising=False)
+
+    def broken():
+        raise ValueError("no locale")
+
+    monkeypatch.setattr("locale.getlocale", lambda *args, **kwargs: broken())
+    assert detect_system_language() == "en"
+
+
+def test_resolve_language_understands_codes_and_auto(monkeypatch):
+    assert resolve_language("es") == "es"
+    monkeypatch.setenv("LC_ALL", "es_ES.UTF-8")
+    assert resolve_language("auto") == "es"
+
+
+def test_a_bad_format_spec_returns_the_template():
+    assert t("Ready {n:d}", n="x") == "Ready {n:d}"

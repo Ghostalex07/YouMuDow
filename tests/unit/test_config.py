@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from youmudow.app.config import AppConfig
+from youmudow.app.settings import DEFAULT_SETTINGS
 from youmudow.domain.models import DownloadOptions
 
 
@@ -239,3 +240,89 @@ def test_playlist_limit_is_clamped():
     assert config.playlist_limit == 500
     config.playlist_limit = 200
     assert config.playlist_limit == 200
+
+
+def test_a_corrupt_config_is_moved_aside_and_defaults_are_used(tmp_path, caplog):
+    path = tmp_path / "config.json"
+    path.write_text("{not json", encoding="utf-8")
+    with caplog.at_level("WARNING", logger="youmudow.app.config"):
+        config = AppConfig(path)
+    assert config.get("max_retries") == DEFAULT_SETTINGS["max_retries"]
+    assert path.with_suffix(".json.corrupt").exists()
+    assert "Corrupted config file" in caplog.text
+
+
+def test_a_json_document_that_is_not_an_object_is_rejected(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text("[1, 2, 3]", encoding="utf-8")
+    config = AppConfig(path)
+    assert config.get("format") == "mp3"
+
+
+def test_an_unreadable_config_only_warns(tmp_path, monkeypatch, caplog):
+    import builtins
+
+    path = tmp_path / "config.json"
+    path.write_text("{}", encoding="utf-8")
+
+    def explode(*_args, **_kwargs):
+        raise OSError("permission denied")
+
+    monkeypatch.setattr(builtins, "open", explode)
+    with caplog.at_level("WARNING", logger="youmudow.app.config"):
+        config = AppConfig(path)
+    assert config.get("format") == "mp3"
+    assert "Failed to load config" in caplog.text
+
+
+def test_a_save_that_fails_only_warns(tmp_path, monkeypatch, caplog):
+    path = tmp_path / "config.json"
+    config = AppConfig(path)
+
+    def explode(*_args, **_kwargs):
+        raise OSError("read-only")
+
+    monkeypatch.setattr("youmudow.app.config.write_atomic", explode)
+    with caplog.at_level("WARNING", logger="youmudow.app.config"):
+        config.save()
+    assert "Failed to save config" in caplog.text
+
+
+def test_get_str_falls_back_when_the_value_is_null(tmp_path):
+    config = AppConfig(tmp_path / "config.json")
+    config.set("theme", None)
+    assert config.get_str("theme", "dark") == "dark"
+
+
+def test_the_playlist_limit_is_clamped_and_tolerates_junk(tmp_path):
+    config = AppConfig(tmp_path / "config.json")
+    config.set("playlist_limit", "junk")
+    assert config.playlist_limit == 50
+    config.set("playlist_limit", 9999)
+    assert config.playlist_limit == 500
+    config._data["playlist_limit"] = object()
+    assert config.playlist_limit == 50
+
+
+def test_the_playlist_limit_setter_keeps_it_inside_the_range(tmp_path):
+    config = AppConfig(tmp_path / "config.json")
+    config.playlist_limit = 0
+    assert config.playlist_limit == 1
+    config.playlist_limit = "junk"
+    assert config.playlist_limit == 50
+
+
+def test_search_history_moves_repeats_to_the_front_and_caps_the_list(tmp_path):
+    config = AppConfig(tmp_path / "config.json")
+    for name in [f"q{i}" for i in range(12)]:
+        config.add_search(name)
+    config.add_search("q3")
+    history = config.get_search_history()
+    assert history[0] == "q3"
+    assert len(history) == 10
+
+
+def test_a_search_history_of_the_wrong_type_is_ignored(tmp_path):
+    config = AppConfig(tmp_path / "config.json")
+    config._data["search_history"] = "nope"
+    assert config.get_search_history() == []

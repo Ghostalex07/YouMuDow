@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 
-def _windows_api() -> Any:
+def _windows_api() -> Any:  # pragma: no cover - msvcrt only exists on Windows
     """Import ``msvcrt`` lazily: it only exists on Windows."""
     import msvcrt
 
@@ -28,7 +28,7 @@ class InstanceBusy(RuntimeError):
     """Another YouMuDow process already holds the profile lock."""
 
 
-def _lock_windows(fd: int) -> None:
+def _lock_windows(fd: int) -> None:  # pragma: no cover - Windows only
     """Lock the first byte of ``fd``, creating it if the file is still empty.
 
     The byte must exist before ``msvcrt.locking`` covers it, but writing it
@@ -62,7 +62,7 @@ class InstanceLock:
             try:
                 if os.name == "nt":
                     # msvcrt locks a byte range from the current position.
-                    _lock_windows(fd)
+                    _lock_windows(fd)  # pragma: no cover - Windows only
                 else:
                     import fcntl
 
@@ -81,7 +81,7 @@ class InstanceLock:
             if fd is None:
                 return
             try:
-                if os.name == "nt":
+                if os.name == "nt":  # pragma: no cover - Windows only
                     api = _windows_api()
 
                     os.lseek(fd, 0, os.SEEK_SET)

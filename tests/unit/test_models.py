@@ -1,6 +1,6 @@
 """Tests for domain models."""
 
-from youmudow.domain.models import Video
+from youmudow.domain.models import HistoryEntry, Video
 
 
 class TestVideoFormatDuration:
@@ -80,3 +80,32 @@ def test_format_duration_tolerates_missing_duration():
 
 def test_format_duration_tolerates_junk_duration():
     assert Video(title="T", url="u", duration="oops").format_duration() == "-"
+
+
+def test_a_string_path_and_dict_options_are_normalised():
+    from pathlib import Path
+
+    video = Video(title="T", url="u", path="/tmp/song.mp3", options={"file_format": "mp3"})
+    assert video.path == Path("/tmp/song.mp3")
+    assert video.options.file_format == "mp3"
+
+
+def test_history_entries_round_trip_through_their_dict():
+    entry = HistoryEntry(
+        title="T",
+        url="https://x.test/1",
+        uploader="U",
+        file_format="mp3",
+        output_path="/tmp/a.mp3",
+        downloaded_at="2026-12-01T10:00:00",
+        duration=61,
+        thumbnail="thumb",
+        file_size_bytes=2048,
+    )
+    assert HistoryEntry.from_dict(entry.to_dict()) == entry
+    assert HistoryEntry.from_dict({}).title == ""
+
+
+def test_an_unparseable_date_is_shown_as_stored():
+    entry = HistoryEntry.from_dict({"downloaded_at": "yesterday"})
+    assert entry.format_date() == "yesterday"
