@@ -258,6 +258,10 @@ The release workflow builds for Linux and Windows automatically when you push a 
 
 See [docs/contributing.md](docs/contributing.md) for development setup and how to submit changes.
 
+## Contributors
+
+YouMuDow is created and maintained by [Ghostalex07](https://github.com/Ghostalex07).
+
 ## License
 
 [MIT](LICENSE)

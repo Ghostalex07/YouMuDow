@@ -110,3 +110,7 @@ al ejecutable, todo (ajustes, base de datos, caché y registro) se guarda en
 - Si YouTube pide iniciar sesión, configura cookies en las opciones o usa
   `--cookies cookies.txt` en la CLI.
 - Los binarios no están firmados: Windows muestra un aviso la primera vez.
+
+## Contribuidores
+
+YouMuDow está creado y mantenido por [Ghostalex07](https://github.com/Ghostalex07).
