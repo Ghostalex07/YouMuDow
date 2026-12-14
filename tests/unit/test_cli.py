@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from youmudow import cli
+from youmudow import cli, cli_commands
 from youmudow.app.config import AppConfig
 from youmudow.cli import _build_parser, _cmd_download, _cmd_search, main
 from youmudow.domain.enums import DownloadStatus
@@ -56,8 +56,8 @@ class TestCmdDownload:
             path=Path("/tmp/youmudow-cli-test/sample.mp3"),
         )
         with (
-            patch("youmudow.cli.SearchService") as mock_search_cls,
-            patch("youmudow.cli.DownloadService") as mock_service_cls,
+            patch("youmudow.cli_commands.SearchService") as mock_search_cls,
+            patch("youmudow.cli_commands.DownloadService") as mock_service_cls,
         ):
             mock_search_cls.return_value.get_metadata.return_value = video
             mock_service_cls.return_value.download_now.return_value = done
@@ -77,8 +77,8 @@ class TestCmdDownload:
             title="Sample", url=video.url, status=DownloadStatus.ERROR, error_message="boom"
         )
         with (
-            patch("youmudow.cli.SearchService") as mock_search_cls,
-            patch("youmudow.cli.DownloadService") as mock_service_cls,
+            patch("youmudow.cli_commands.SearchService") as mock_search_cls,
+            patch("youmudow.cli_commands.DownloadService") as mock_service_cls,
         ):
             mock_search_cls.return_value.get_metadata.return_value = video
             mock_service_cls.return_value.download_now.return_value = failed
@@ -92,8 +92,8 @@ class TestCmdDownload:
         url = "https://example.com/video"
         done = Video(title=url, url=url, status=DownloadStatus.DONE)
         with (
-            patch("youmudow.cli.SearchService") as mock_search_cls,
-            patch("youmudow.cli.DownloadService") as mock_service_cls,
+            patch("youmudow.cli_commands.SearchService") as mock_search_cls,
+            patch("youmudow.cli_commands.DownloadService") as mock_service_cls,
         ):
             mock_service_cls.return_value.download_now.return_value = done
             args = _build_parser().parse_args(["download", url, "--skip-metadata"])
@@ -105,8 +105,8 @@ class TestCmdDownload:
 
     def test_invalid_url_rejected_before_service(self, config, capsys):
         with (
-            patch("youmudow.cli.SearchService") as mock_search_cls,
-            patch("youmudow.cli.DownloadService") as mock_service_cls,
+            patch("youmudow.cli_commands.SearchService") as mock_search_cls,
+            patch("youmudow.cli_commands.DownloadService") as mock_service_cls,
         ):
             args = _build_parser().parse_args(["download", "not a url", "--skip-metadata"])
 
@@ -122,8 +122,8 @@ class TestCmdDownload:
         url = "https://bandcamp.com/track/random-id"
         done = Video(title=url, url=url, status=DownloadStatus.DONE)
         with (
-            patch("youmudow.cli.SearchService") as mock_search_cls,
-            patch("youmudow.cli.DownloadService") as mock_service_cls,
+            patch("youmudow.cli_commands.SearchService") as mock_search_cls,
+            patch("youmudow.cli_commands.DownloadService") as mock_service_cls,
         ):
             mock_search_cls.return_value.get_metadata.return_value = done
             mock_service_cls.return_value.download_now.return_value = done
@@ -135,8 +135,8 @@ class TestCmdDownload:
 
     def test_keyboard_interrupt_returns_130(self, config, video):
         with (
-            patch("youmudow.cli.SearchService") as mock_search_cls,
-            patch("youmudow.cli.DownloadService") as mock_service_cls,
+            patch("youmudow.cli_commands.SearchService") as mock_search_cls,
+            patch("youmudow.cli_commands.DownloadService") as mock_service_cls,
         ):
             mock_search_cls.return_value.get_metadata.return_value = video
             mock_service_cls.return_value.download_now.side_effect = KeyboardInterrupt
@@ -177,7 +177,7 @@ class TestCmdSearch:
             Video(title="First Song", url="https://example.com/1"),
             Video(title="Second Song", url="https://example.com/2"),
         ]
-        with patch("youmudow.cli.SearchService") as mock_search_cls:
+        with patch("youmudow.cli_commands.SearchService") as mock_search_cls:
             mock_search_cls.return_value.search.return_value = results
             args = _build_parser().parse_args(["search", "song", "--limit", "2"])
 
@@ -203,8 +203,8 @@ class TestPlaylistDownload:
         search.get_playlist.return_value = videos
         service = Mock()
         service.download_now.side_effect = lambda video, path, progress_callback=None: _done(video)
-        monkeypatch.setattr("youmudow.cli.SearchService", lambda: search)
-        monkeypatch.setattr("youmudow.cli.DownloadService", lambda: service)
+        monkeypatch.setattr("youmudow.cli_commands.SearchService", lambda: search)
+        monkeypatch.setattr("youmudow.cli_commands.DownloadService", lambda: service)
 
         code = main(
             [
@@ -233,8 +233,8 @@ class TestPlaylistDownload:
 
         service = Mock()
         service.download_now.side_effect = download
-        monkeypatch.setattr("youmudow.cli.SearchService", lambda: search)
-        monkeypatch.setattr("youmudow.cli.DownloadService", lambda: service)
+        monkeypatch.setattr("youmudow.cli_commands.SearchService", lambda: search)
+        monkeypatch.setattr("youmudow.cli_commands.DownloadService", lambda: service)
 
         code = main(["download", "https://www.youtube.com/@chan", "--output", str(tmp_path)])
 
@@ -245,7 +245,7 @@ class TestPlaylistDownload:
 def test_download_limit_is_capped_at_500(monkeypatch, tmp_path):
     search = Mock()
     search.get_playlist.return_value = []
-    monkeypatch.setattr("youmudow.cli.SearchService", lambda: search)
+    monkeypatch.setattr("youmudow.cli_commands.SearchService", lambda: search)
 
     code = main(
         ["download", "https://www.youtube.com/@chan", "--limit", "9999", "--output", str(tmp_path)]
@@ -340,8 +340,8 @@ def test_download_from_file_skips_known_urls(tmp_path, monkeypatch, capsys):
         encoding="utf-8",
     )
 
-    monkeypatch.setattr(cli, "DownloadService", _FakeDownloadService)
-    monkeypatch.setattr(cli, "_open_cli_store", lambda: _KnownStore({"https://x.test/b"}))
+    monkeypatch.setattr(cli_commands, "DownloadService", _FakeDownloadService)
+    monkeypatch.setattr(cli_commands, "_open_cli_store", lambda: _KnownStore({"https://x.test/b"}))
 
     code = cli.main(["download", "--from-file", str(listing), "--json", "--output", str(tmp_path)])
     assert code == 0
@@ -365,8 +365,8 @@ def test_download_from_file_without_json_prints_a_summary(tmp_path, monkeypatch,
 
     listing = tmp_path / "urls.txt"
     listing.write_text("https://x.test/a\n", encoding="utf-8")
-    monkeypatch.setattr(cli, "DownloadService", _FakeDownloadService)
-    monkeypatch.setattr(cli, "_open_cli_store", lambda: None)
+    monkeypatch.setattr(cli_commands, "DownloadService", _FakeDownloadService)
+    monkeypatch.setattr(cli_commands, "_open_cli_store", lambda: None)
 
     code = cli.main(["download", "--from-file", str(listing), "--output", str(tmp_path)])
     assert code == 0
@@ -523,8 +523,8 @@ def test_batch_flags_a_bot_check_failure(tmp_path, monkeypatch, capsys):
 
     listing = tmp_path / "urls.txt"
     listing.write_text("https://x.test/a\n", encoding="utf-8")
-    monkeypatch.setattr(cli, "DownloadService", _BotBlocked)
-    monkeypatch.setattr(cli, "_open_cli_store", lambda: None)
+    monkeypatch.setattr(cli_commands, "DownloadService", _BotBlocked)
+    monkeypatch.setattr(cli_commands, "_open_cli_store", lambda: None)
 
     code = cli.main(["download", "--from-file", str(listing), "--json", "--output", str(tmp_path)])
     payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
@@ -562,7 +562,7 @@ def test_cli_downloads_are_recorded_in_the_history(tmp_path, monkeypatch):
 
     database = tmp_path / "youmudow.db"
     monkeypatch.setattr("youmudow.paths.database_file", lambda: database)
-    monkeypatch.setattr(cli, "DownloadService", _FakeDoneService)
+    monkeypatch.setattr(cli_commands, "DownloadService", _FakeDoneService)
 
     listing = tmp_path / "urls.txt"
     listing.write_text("https://x.test/a\n", encoding="utf-8")
@@ -683,9 +683,9 @@ class TestDownloadOptionsFlags:
 class TestConcurrency:
     def test_concurrent_flag_reaches_the_download_service(self, config, tmp_path):
         with (
-            patch("youmudow.cli.SearchService"),
-            patch("youmudow.cli.DownloadService") as service_cls,
-            patch("youmudow.cli.LibraryStore", create=True),
+            patch("youmudow.cli_commands.SearchService"),
+            patch("youmudow.cli_commands.DownloadService") as service_cls,
+            patch("youmudow.cli_commands.LibraryStore", create=True),
         ):
             service = service_cls.return_value
             service.download_now.return_value = Video(
@@ -700,20 +700,20 @@ class TestConcurrency:
 class TestShutdownWhenDone:
     def test_powers_off_after_a_clean_run(self):
         args = _build_parser().parse_args(["download", "https://x.test/v", "--shutdown-when-done"])
-        with patch("youmudow.cli.subprocess.Popen") as popen:
+        with patch("youmudow.cli_commands.subprocess.Popen") as popen:
             cli._maybe_power_off(args, failures=0)
         popen.assert_called_once()
 
     def test_stays_on_when_something_failed(self, capsys):
         args = _build_parser().parse_args(["download", "https://x.test/v", "--shutdown-when-done"])
-        with patch("youmudow.cli.subprocess.Popen") as popen:
+        with patch("youmudow.cli_commands.subprocess.Popen") as popen:
             cli._maybe_power_off(args, failures=2)
         popen.assert_not_called()
         assert "shutting down" not in capsys.readouterr().out.lower()
 
     def test_does_nothing_without_the_flag(self):
         args = _build_parser().parse_args(["download", "https://x.test/v"])
-        with patch("youmudow.cli.subprocess.Popen") as popen:
+        with patch("youmudow.cli_commands.subprocess.Popen") as popen:
             cli._maybe_power_off(args, failures=0)
         popen.assert_not_called()
 
@@ -797,7 +797,7 @@ class TestDoctorOutput:
 
 class TestDryRun:
     def test_dry_run_does_not_touch_the_network(self, capsys):
-        with patch("youmudow.cli.DownloadService") as service_cls:
+        with patch("youmudow.cli_commands.DownloadService") as service_cls:
             assert cli.main(["download", "https://x.test/v", "--dry-run"]) == 0
         service_cls.assert_not_called()
         out = capsys.readouterr().out
@@ -807,7 +807,7 @@ class TestDryRun:
     def test_dry_run_reports_a_batch_size(self, tmp_path, capsys):
         listing = tmp_path / "urls.txt"
         listing.write_text("https://x.test/1\nhttps://x.test/2\n", encoding="utf-8")
-        with patch("youmudow.cli.DownloadService") as service_cls:
+        with patch("youmudow.cli_commands.DownloadService") as service_cls:
             assert cli.main(["download", "--from-file", str(listing), "--dry-run"]) == 0
         service_cls.assert_not_called()
         assert "2" in capsys.readouterr().out
@@ -816,8 +816,8 @@ class TestDryRun:
 class TestOutputFlags:
     def test_quiet_suppresses_log_lines_and_progress(self, config, capsys):
         with (
-            patch("youmudow.cli.SearchService"),
-            patch("youmudow.cli.DownloadService") as service_cls,
+            patch("youmudow.cli_commands.SearchService"),
+            patch("youmudow.cli_commands.DownloadService") as service_cls,
         ):
             service = service_cls.return_value
             service.download_now.return_value = Video(
@@ -830,8 +830,8 @@ class TestOutputFlags:
 
     def test_verbose_keeps_log_lines(self, config, capsys):
         with (
-            patch("youmudow.cli.SearchService"),
-            patch("youmudow.cli.DownloadService") as service_cls,
+            patch("youmudow.cli_commands.SearchService"),
+            patch("youmudow.cli_commands.DownloadService") as service_cls,
         ):
             service = service_cls.return_value
             service.download_now.return_value = Video(
@@ -877,7 +877,7 @@ class TestQueueRun:
         store.replace_queue([json.dumps(video_to_dict(Video(title="A", url="https://x.test/a")))])
         store.close()
 
-        with patch("youmudow.cli.DownloadService") as service_cls:
+        with patch("youmudow.cli_commands.DownloadService") as service_cls:
             service = service_cls.return_value
             service.download_now.side_effect = lambda video, out, progress_callback=None: Video(
                 title=video.title, url=video.url, status=DownloadStatus.DONE
@@ -957,8 +957,8 @@ class TestProxyAndRetries:
 
     def test_retries_set_the_service_retry_count(self, config):
         with (
-            patch("youmudow.cli.SearchService"),
-            patch("youmudow.cli.DownloadService") as service_cls,
+            patch("youmudow.cli_commands.SearchService"),
+            patch("youmudow.cli_commands.DownloadService") as service_cls,
         ):
             service = service_cls.return_value
             service.download_now.return_value = Video(
@@ -1173,8 +1173,8 @@ class TestDownloadBatch:
     def test_a_bot_check_suggests_cookies(self, config, tmp_path, capsys, monkeypatch):
         path = tmp_path / "urls.txt"
         path.write_text("https://x.test/a\n", encoding="utf-8")
-        monkeypatch.setattr(cli, "DownloadService", _BatchDownloadService)
-        monkeypatch.setattr(cli, "_open_cli_store", lambda: None)
+        monkeypatch.setattr(cli_commands, "DownloadService", _BatchDownloadService)
+        monkeypatch.setattr(cli_commands, "_open_cli_store", lambda: None)
         monkeypatch.setattr(_BatchDownloadService, "fail_for", {"https://x.test/a"})
 
         assert cli._cmd_download_batch(self._args(path), config) == 1
@@ -1183,8 +1183,8 @@ class TestDownloadBatch:
     def test_the_json_summary_carries_the_hint(self, config, tmp_path, capsys, monkeypatch):
         path = tmp_path / "urls.txt"
         path.write_text("https://x.test/a\n", encoding="utf-8")
-        monkeypatch.setattr(cli, "DownloadService", _BatchDownloadService)
-        monkeypatch.setattr(cli, "_open_cli_store", lambda: None)
+        monkeypatch.setattr(cli_commands, "DownloadService", _BatchDownloadService)
+        monkeypatch.setattr(cli_commands, "_open_cli_store", lambda: None)
         monkeypatch.setattr(_BatchDownloadService, "fail_for", {"https://x.test/a"})
 
         assert cli._cmd_download_batch(self._args(path, "--json"), config) == 1
@@ -1197,7 +1197,7 @@ class TestDownloadBatch:
         path.write_text("https://x.test/a\n", encoding="utf-8")
         store = Mock()
         store.has_url.return_value = True
-        monkeypatch.setattr(cli, "_open_cli_store", lambda: store)
+        monkeypatch.setattr(cli_commands, "_open_cli_store", lambda: store)
 
         assert cli._cmd_download_batch(self._args(path), config) == 0
         assert "skipped 1" in capsys.readouterr().out
@@ -1306,7 +1306,7 @@ class TestCliEdgePaths:
     def test_searching_without_a_library_still_searches(self, capsys, monkeypatch):
         from youmudow import cli
 
-        monkeypatch.setattr(cli.SearchService, "search", lambda self, query, limit=10: [])
+        monkeypatch.setattr(cli_commands.SearchService, "search", lambda self, query, limit=10: [])
         assert cli.main(["search", "anything"]) == 0
 
 
@@ -1495,7 +1495,7 @@ def test_a_batch_run_sets_the_concurrency(tmp_path, monkeypatch, capsys):
 
     urls = tmp_path / "urls.txt"
     urls.write_text("https://x.test/one\n", encoding="utf-8")
-    monkeypatch.setattr(cli, "DownloadService", _BatchDownloadService)
+    monkeypatch.setattr(cli_commands, "DownloadService", _BatchDownloadService)
 
     assert cli.main(["download", "--from-file", str(urls), "--concurrent", "2"]) in (0, 1)
 
@@ -1614,14 +1614,13 @@ class _QueueRunService:
 
 
 def _queue_run_setup(tmp_path, monkeypatch):
-    from youmudow import cli
     from youmudow.domain.models import Video
     from youmudow.services.queue_store import video_to_dict
 
     store = _seeded_store(tmp_path, monkeypatch)
     store.replace_queue([json.dumps(video_to_dict(Video(title="Q", url="https://x.test/q")))])
     store.close()
-    monkeypatch.setattr(cli, "DownloadService", _QueueRunService)
+    monkeypatch.setattr(cli_commands, "DownloadService", _QueueRunService)
 
 
 def test_queue_run_downloads_everything(tmp_path, monkeypatch, capsys):
@@ -1922,7 +1921,7 @@ class TestListFormats:
                 format_id="137", ext="mp4", height=1080, abr=0, tbr=4500, filesize=10_000_000
             )
         ]
-        monkeypatch.setattr(cli.SearchService, "get_formats", lambda self, url: formats)
+        monkeypatch.setattr(cli_commands.SearchService, "get_formats", lambda self, url: formats)
 
         assert cli.main(["download", "https://x.test/a", "--list-formats"]) == 0
         out = capsys.readouterr().out
@@ -1933,7 +1932,7 @@ class TestListFormats:
         from youmudow.domain.formats import FormatInfo
 
         formats = [FormatInfo(format_id="140", ext="m4a", height=0, abr=128.0, tbr=0, filesize=0)]
-        monkeypatch.setattr(cli.SearchService, "get_formats", lambda self, url: formats)
+        monkeypatch.setattr(cli_commands.SearchService, "get_formats", lambda self, url: formats)
 
         assert cli.main(["download", "https://x.test/a", "--list-formats", "--json"]) == 0
         payload = json.loads(capsys.readouterr().out)
