@@ -1,6 +1,6 @@
 """Window actions that a user triggers directly, end to end."""
 
-from conftest import pump
+from ui_pump import pump
 
 from youmudow.domain.models import Video
 

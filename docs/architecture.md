@@ -34,6 +34,26 @@ Dependencies flow strictly downward: `ui → app → services → domain`, with
 `adapters` sitting at the boundary to the outside world. Each layer imports only
 from the layers below it.
 
+```mermaid
+flowchart TD
+    UI["ui/ — Tkinter widgets"]
+    APP["app/ — controller, state, config, events"]
+    SERVICES["services/ — downloads, search, library"]
+    ADAPTERS["adapters/ — yt-dlp, ffmpeg, browsers"]
+    DOMAIN["domain/ — models, enums, validators"]
+    EXT["External: yt-dlp · ffmpeg · browser profiles"]
+
+    UI --> APP
+    UI --> SERVICES
+    UI --> DOMAIN
+    APP --> SERVICES
+    APP --> DOMAIN
+    SERVICES --> ADAPTERS
+    SERVICES --> DOMAIN
+    ADAPTERS --> DOMAIN
+    ADAPTERS --> EXT
+```
+
 ## Dependency Rules
 
 | Layer | May import from | Must not import from |
@@ -127,6 +147,10 @@ Tkinter interface. No business logic lives here; every action is delegated to
 - `window.py` — `MainWindow`: composition and wiring of the notebook tabs and
   shortcuts; menus, startup checks and side-effecting commands live in the
   modules below.
+- `window_layout.py` — `WindowLayoutMixin`: builds the notebook, the search
+  panel, the log pane and the theme colours.
+- `window_commands.py` — `WindowCommandsMixin`: menu callbacks, library tools
+  and the startup/maintenance commands the window offers.
 - `menubar.py` — builds the menu bar from the callbacks `MainWindow` provides.
 - `startup_checks.py` — startup checks (clipboard, yt-dlp, YouTube environment).
 - `actions.py` — log export, open download folder, about, yt-dlp update and

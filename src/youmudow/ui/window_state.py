@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from youmudow.app.state import AppMode, AppState, AppStateData
 from youmudow.i18n import t
+from youmudow.services.notification_service import notify
 from youmudow.ui.background import TkEventPump
 from youmudow.ui.styles.constants import _c
 
@@ -29,6 +30,7 @@ class WindowState:
         self._w = window
         # Producer threads only enqueue; this pump is the sole Tk caller.
         self._pump = TkEventPump(window._tk_root)
+        self._previous_state = AppState.IDLE
 
     def attach(self) -> None:
         def on_state_change(snapshot: AppStateData) -> None:
@@ -49,6 +51,20 @@ class WindowState:
     def _render(self, snapshot: AppStateData) -> None:
         self._w._update_from_snapshot(snapshot)
 
+    def _announce_finished(self, snapshot: AppStateData) -> None:
+        """Tell the user the queue drained, even if the window is hidden."""
+        done = len(snapshot.completed_downloads)
+        failed = len(snapshot.failed_downloads)
+        if not done and not failed:
+            return
+        config = getattr(self._w, "_config", None)
+        if config is not None and not bool(config.get("notify_when_done", True)):
+            return
+        notify(
+            t("Queue finished"),
+            t("{done} downloaded, {failed} failed", done=done, failed=failed),
+        )
+
     def close(self) -> None:
         """Stop delivering events; called before the root is destroyed."""
         self._pump.stop()
@@ -57,6 +73,8 @@ class WindowState:
         w = self._w
         status_bar = w._status_bar
         detail_panel = w._detail_panel_widget
+        previous, self._previous_state = self._previous_state, snapshot.state
+        finished = previous is AppState.DOWNLOADING and snapshot.state is AppState.IDLE
 
         if snapshot.state is AppState.SEARCHING:
             w._is_searching = True
@@ -103,6 +121,8 @@ class WindowState:
                 status_bar.set_progress_color(_c("error"))
         else:
             w._is_searching = False
+            if finished and not snapshot.active_downloads:
+                self._announce_finished(snapshot)
             if snapshot.state is AppState.IDLE:
                 # A terminal message set by the download-complete callback must
                 # survive the IDLE flush that arrives right after it; only reset
@@ -112,7 +132,7 @@ class WindowState:
                 if not current.startswith(("Downloaded:", "Error:", "Failed:")):
                     w._set_status(t("Ready"))
             else:
-                w._set_status(snapshot.state.name)
+                w._set_status(snapshot.state.name)  # pragma: no cover - only IDLE reaches else
             if not snapshot.active_downloads and status_bar is not None:
                 status_bar.progress_var.set(0)
                 status_bar.set_progress_color(_c("border"))

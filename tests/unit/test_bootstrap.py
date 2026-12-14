@@ -1,12 +1,13 @@
 """Tests for the composition root."""
 
 import json
+from unittest.mock import Mock
 
 import pytest
 
 from youmudow.app.config import AppConfig
 from youmudow.bootstrap import build_services, open_library_store
-from youmudow.services.library_store import LibraryStore
+from youmudow.services.library_store import LibraryError, LibraryStore
 
 
 @pytest.fixture
@@ -74,5 +75,50 @@ def test_build_services_shares_one_store_between_history_and_queue(tmp_path):
 
 
 def test_build_services_can_skip_the_database():
-    services = build_services(AppConfig(), open_store=False)
+    services = build_services(Mock(), open_store=False)
     assert services.library_store is None
+
+
+def test_a_library_that_cannot_be_opened_falls_back_quietly(monkeypatch, caplog, tmp_path):
+    import logging
+
+    def explode(_path):
+        raise LibraryError("broken")
+
+    monkeypatch.setattr("youmudow.bootstrap.LibraryStore", explode)
+    with caplog.at_level(logging.DEBUG, logger="youmudow.bootstrap"):
+        assert open_library_store(tmp_path / "x.db", quiet=True) is None
+    assert "using JSON history" in caplog.text
+
+
+def test_a_library_that_cannot_be_opened_is_reported(monkeypatch, caplog, tmp_path):
+    import logging
+
+    def explode(_path):
+        raise OSError("nope")
+
+    monkeypatch.setattr("youmudow.bootstrap.LibraryStore", explode)
+    with caplog.at_level(logging.WARNING, logger="youmudow.bootstrap"):
+        assert open_library_store(tmp_path / "x.db") is None
+    assert any(record.levelno == logging.WARNING for record in caplog.records)
+
+
+def test_build_services_can_skip_opening_a_store(monkeypatch, tmp_path):
+    from youmudow.bootstrap import build_services
+
+    monkeypatch.setattr("youmudow.paths.queue_file", lambda: tmp_path / "queue.json")
+    services = build_services(Mock(), open_store=False)
+    assert services.library_store is None
+    assert services.controller is not None
+
+
+def test_build_services_opens_the_shared_library_by_default(monkeypatch, tmp_path):
+    """The default path is what every entry point gets: one shared store."""
+    store = Mock()
+    monkeypatch.setattr("youmudow.bootstrap.open_library_store", lambda: store)
+    monkeypatch.setattr("youmudow.paths.queue_file", lambda: tmp_path / "queue.json")
+
+    services = build_services(Mock(), open_store=True)
+
+    assert services.library_store is store
+    assert services.controller._library_store is store

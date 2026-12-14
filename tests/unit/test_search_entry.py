@@ -105,6 +105,15 @@ class TestSearchEntryHistory:
         e.clear()
         assert not e.history_is_open()
 
+    def test_focus_out_closes_the_history_dropdown(self, root):
+        e = SearchEntry(root, history=["url1"])
+        e.open_history()
+        assert e.history_is_open()
+
+        e._on_history_focus_out(None)
+
+        assert not e.history_is_open()
+
 
 class TestSearchEntryKeyboard:
     def test_down_opens_then_moves_the_selection(self, root):
@@ -167,3 +176,156 @@ class TestSearchEntryShortcutBinding:
         e.select_all()
         assert e._entry.index("sel.first") == 0
         assert e._entry.index("sel.last") == 5
+
+
+def test_a_missing_placeholder_label_is_tolerated(root):
+    e = SearchEntry(root, placeholder="Search…")
+    e._placeholder_label = None
+
+    e._update_placeholder()
+
+
+def test_clicking_the_placeholder_focuses_the_entry(root):
+    from unittest.mock import Mock
+
+    e = SearchEntry(root, placeholder="Search…", command=lambda: None)
+    e.focus_set = Mock()
+
+    assert e._on_placeholder_click(None) == "break"
+    e.focus_set.assert_called_once_with()
+
+
+def test_return_while_the_history_is_open_selects_from_it(root):
+    from unittest.mock import Mock
+
+    e = SearchEntry(root, placeholder="Search…", history=["a", "b"])
+    e.open_history()
+    e._on_history_select = Mock()
+
+    e._on_return(None)
+
+    e._on_history_select.assert_called_once_with(None)
+
+
+def test_return_with_a_command_runs_it(root):
+    calls = []
+    e = SearchEntry(root, placeholder="Search…", command=lambda: calls.append(1))
+
+    e._on_return(None)
+
+    assert calls == [1]
+
+
+def test_down_opens_the_history_when_it_is_only_stored(root):
+    e = SearchEntry(root, placeholder="Search…", history=["a"])
+
+    assert e._on_down(None) == "break"
+    assert e.history_is_open() is True
+    e.close_history()
+
+
+def test_down_moves_inside_an_open_history(root):
+    e = SearchEntry(root, placeholder="Search…", history=["a", "b"])
+    e.open_history()
+
+    assert e._on_down(None) == "break"
+    e.close_history()
+
+
+def test_down_without_history_does_nothing(root):
+    e = SearchEntry(root, placeholder="Search…")
+
+    assert e._on_down(None) is None
+
+
+def test_up_with_a_closed_history_does_nothing(root):
+    e = SearchEntry(root, placeholder="Search…", history=["a"])
+
+    assert e._on_up(None) is None
+
+
+def test_up_moves_inside_an_open_history(root):
+    e = SearchEntry(root, placeholder="Search…", history=["a", "b"])
+    e.open_history()
+
+    assert e._on_up(None) == "break"
+    e.close_history()
+
+
+def test_escape_closes_an_open_history(root):
+    e = SearchEntry(root, placeholder="Search…", history=["a"])
+    e.open_history()
+
+    assert e._on_escape(None) == "break"
+    assert e.history_is_open() is False
+
+
+def test_escape_with_a_closed_history_does_nothing(root):
+    e = SearchEntry(root, placeholder="Search…", history=["a"])
+
+    assert e._on_escape(None) is None
+
+
+def test_selecting_a_history_row_fills_the_entry_and_searches(root):
+    calls = []
+    e = SearchEntry(root, placeholder="Search…", command=lambda: calls.append(1), history=["a"])
+    e.open_history()
+    e._history_listbox.selection_set(0)
+
+    e._on_history_select(None)
+
+    assert e.get() == "a"
+    assert calls == [1]
+
+
+def test_selecting_without_a_row_does_nothing(root):
+    e = SearchEntry(root, placeholder="Search…", history=["a"])
+    e.open_history()
+
+    e._on_history_select(None)
+
+    assert e.get() == ""
+
+
+def test_selecting_without_a_listbox_does_nothing(root):
+    e = SearchEntry(root, placeholder="Search…", history=["a"])
+    e._history_listbox = None
+
+    e._on_history_select(None)
+
+
+def test_setting_the_history_refreshes_an_open_dropdown(root):
+    e = SearchEntry(root, placeholder="Search…", history=["a"])
+    e.open_history()
+
+    e.set_history(["b", "c"])
+
+    assert e.history_is_open() is True
+    e.close_history()
+
+
+def test_focus_changes_recolour_the_entry(root):
+    e = SearchEntry(root, placeholder="Search…")
+
+    e._on_focus_in(None)
+    assert e._has_focus is True
+
+    e._on_focus_out(None)
+    assert e._has_focus is False
+
+
+def test_moving_through_an_empty_history_does_nothing(root):
+    e = SearchEntry(root, placeholder="Search…")
+
+    e._move_history_selection(1)
+    e.close_history()
+
+
+def test_history_selection_without_a_command_still_fills_the_entry(root):
+    e = SearchEntry(root, placeholder="Search…", history=["a"])
+    e.open_history()
+    e._history_listbox.selection_set(0)
+
+    e._on_history_select(None)
+
+    assert e.get() == "a"

@@ -2,6 +2,7 @@
 
 import os
 import tkinter as tk
+from unittest.mock import Mock
 
 import pytest
 
@@ -50,3 +51,34 @@ def test_spinner_default_color_is_primary(root):
 def test_spinner_explicit_color_key(root):
     s = Spinner(root, color="error")
     assert s._resolve_color() == _c("error")
+
+
+def test_a_tick_after_stop_does_nothing(root):
+    s = Spinner(root)
+    before = s._angle
+
+    s._tick()
+
+    assert s._angle == before
+
+
+def test_a_running_tick_advances_and_reschedules(root):
+    s = Spinner(root)
+    s._running = True
+    before = s._angle
+
+    s._tick()
+    assert s._angle != before
+    s.stop()
+
+
+def test_stopping_tolerates_a_token_that_tk_rejects(root):
+    import tkinter as tk
+
+    s = Spinner(root)
+    s.start()
+    s.after_cancel = Mock(side_effect=tk.TclError("gone"))
+
+    s.stop()
+
+    assert s.is_running() is False

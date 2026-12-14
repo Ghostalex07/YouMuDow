@@ -27,7 +27,16 @@ ruff format --check src/ tests/             # formatting
 PYTHONPATH=src mypy                         # type checking
 ```
 
-Or use `make check`, which runs all four.
+Or use `make check`, which runs all four. `make ci` replicates the
+continuous-integration gates, and `make coverage-html` writes a browsable
+report to `htmlcov/`.
+
+To run the same lint and type checks automatically on every commit:
+
+```bash
+pip install pre-commit
+pre-commit install
+```
 
 ## Testing
 

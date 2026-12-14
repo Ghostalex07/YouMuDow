@@ -1,5 +1,6 @@
 """Unit tests for the state-snapshot rendering."""
 
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 from youmudow.app.state import AppMode, AppState, AppStateData
@@ -72,3 +73,80 @@ def test_debug_mode_change_updates_the_var_and_visibility():
     assert w._debug_mode is True
     w._debug_var.set.assert_called_once_with(True)
     w._update_debug_visibility.assert_called_once_with()
+
+
+def test_a_searching_snapshot_flags_the_search_and_reports_it():
+    w = _window()
+
+    WindowState(w).apply(_snap(state=AppState.SEARCHING))
+
+    assert w._is_searching is True
+    w._set_status.assert_called_once_with("Searching...")
+
+
+def _active_video():
+    return SimpleNamespace(progress=0.0, speed="", eta="")
+
+
+def _finished_snapshot(done=2, failed=1):
+    return AppStateData(
+        search_results=[],
+        queue=[],
+        active_downloads=[],
+        completed_downloads=[Mock() for _ in range(done)],
+        failed_downloads=[Mock() for _ in range(failed)],
+        state=AppState.IDLE,
+        mode=AppMode.NORMAL,
+        error_message="",
+    )
+
+
+def test_draining_the_queue_sends_a_notification(monkeypatch):
+    from youmudow.ui import window_state
+
+    calls = []
+    monkeypatch.setattr(
+        window_state, "notify", lambda title, message: calls.append((title, message))
+    )
+    w = _window()
+    state = window_state.WindowState(w)
+    state.apply(_snap(state=AppState.DOWNLOADING, active=[_active_video()]))
+    state.apply(_finished_snapshot())
+
+    assert calls == [("Queue finished", "2 downloaded, 1 failed")]
+
+
+def test_the_finish_notification_can_be_turned_off(monkeypatch):
+    from youmudow.ui import window_state
+
+    calls = []
+    monkeypatch.setattr(window_state, "notify", lambda title, message: calls.append(title))
+    w = _window()
+    w._config.get.return_value = False
+    state = window_state.WindowState(w)
+    state.apply(_snap(state=AppState.DOWNLOADING, active=[_active_video()]))
+    state.apply(_finished_snapshot())
+
+    assert calls == []
+
+
+def test_an_idle_start_does_not_notify(monkeypatch):
+    from youmudow.ui import window_state
+
+    calls = []
+    monkeypatch.setattr(window_state, "notify", lambda title, message: calls.append(title))
+    WindowState(_window()).apply(_finished_snapshot())
+
+    assert calls == []
+
+
+def test_an_empty_finish_is_not_announced(monkeypatch):
+    from youmudow.ui import window_state
+
+    calls = []
+    monkeypatch.setattr(window_state, "notify", lambda title, message: calls.append(title))
+    state = window_state.WindowState(_window())
+    state.apply(_snap(state=AppState.DOWNLOADING, active=[_active_video()]))
+    state.apply(_snap(state=AppState.IDLE))
+
+    assert calls == []

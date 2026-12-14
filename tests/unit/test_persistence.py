@@ -74,3 +74,15 @@ def test_backup_corrupt_returns_none_when_the_file_cannot_be_moved(tmp_path, mon
         os_module, "replace", lambda *a, **k: (_ for _ in ()).throw(OSError("locked"))
     )
     assert backup_corrupt(target) is None
+
+
+def test_a_directory_that_cannot_be_synced_is_not_fatal(tmp_path, monkeypatch):
+    import os
+
+    from youmudow.services import persistence
+
+    def explode(_fd):
+        raise OSError("no fsync here")
+
+    monkeypatch.setattr(os, "fsync", explode)
+    persistence._fsync_directory(tmp_path)

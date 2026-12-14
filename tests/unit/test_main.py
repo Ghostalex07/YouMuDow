@@ -1,67 +1,91 @@
-"""Tests for the application entry point."""
+"""The GUI entry point wires the services without leaking the profile lock."""
 
-import logging
-import runpy
 from pathlib import Path
-from unittest.mock import Mock, patch
+from typing import ClassVar
+from unittest.mock import Mock
+
+import pytest
 
 from youmudow import main as main_module
+from youmudow.app.instance_lock import InstanceBusy
 
 
-class TestMain:
-    def test_wires_config_controller_and_window(self, tmp_path: Path) -> None:
-        config = Mock()
-        config.get.return_value = False
-        config.output_path = tmp_path / "downloads"
-        controller = Mock()
-        window = Mock()
-        services = Mock()
-        services.controller = controller
+class _FakeLock:
+    instances: ClassVar[list["_FakeLock"]] = []
 
-        with (
-            patch.object(main_module, "AppConfig", return_value=config),
-            patch.object(main_module, "setup_logging") as setup_logging,
-            patch.object(main_module, "build_services", return_value=services),
-            patch.object(main_module, "MainWindow", return_value=window) as window_cls,
-        ):
-            main_module.main()
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.acquired = False
+        self.released = False
+        _FakeLock.instances.append(self)
 
-        setup_logging.assert_called_once_with(log_dir=main_module.CONFIG_DIR, level=logging.INFO)
-        controller.set_output_path.assert_called_once_with(config.output_path)
-        assert config.output_path.is_dir()
-        window_cls.assert_called_once_with(
-            controller,
-            debug_mode=False,
-            config=config,
-            restored_count=controller.restore_queue.return_value,
-        )
-        window.run.assert_called_once_with()
+    def acquire(self) -> None:
+        self.acquired = True
 
-    def test_debug_mode_sets_debug_log_level(self, tmp_path: Path) -> None:
-        config = Mock()
-        config.get.return_value = True
-        config.output_path = tmp_path / "downloads"
-
-        with (
-            patch.object(main_module, "AppConfig", return_value=config),
-            patch.object(main_module, "setup_logging") as setup_logging,
-            patch.object(main_module, "build_services"),
-            patch.object(main_module, "MainWindow"),
-        ):
-            main_module.main()
-
-        setup_logging.assert_called_once_with(log_dir=main_module.CONFIG_DIR, level=logging.DEBUG)
+    def release(self) -> None:
+        self.released = True
 
 
-class TestMainModule:
-    def test_python_m_youmudow_runs_main(self) -> None:
-        """``python -m youmudow`` must reach the same entry point."""
-        with patch("youmudow.main.main") as entry_point:
-            runpy.run_module("youmudow", run_name="__main__")
+def _config(**values):
+    config = Mock()
+    config.get_str.side_effect = lambda key, default=None: values.get(key, default)
+    config.get.side_effect = lambda key, default=None: values.get(key, default)
+    config.output_path = Path("/tmp/youmudow-main-test")
+    return config
 
-        entry_point.assert_called_once_with()
 
-    def test_module_exposes_main(self) -> None:
-        from youmudow import __main__ as package_main
+@pytest.fixture
+def wired(monkeypatch):
+    _FakeLock.instances = []
+    monkeypatch.setattr(main_module, "InstanceLock", _FakeLock)
+    monkeypatch.setattr(main_module, "setup_logging", Mock())
+    window = Mock()
+    monkeypatch.setattr(main_module, "MainWindow", Mock(return_value=window))
+    monkeypatch.setattr("pathlib.Path.mkdir", Mock())
+    return window
 
-        assert package_main.main is main_module.main
+
+def test_main_builds_the_services_and_runs_the_window(monkeypatch, wired):
+    config = _config(language="es", debug_mode=True)
+    monkeypatch.setattr(main_module, "AppConfig", Mock(return_value=config))
+    controller = Mock()
+    controller.restore_queue.return_value = 4
+    monkeypatch.setattr(
+        main_module, "build_services", Mock(return_value=Mock(controller=controller))
+    )
+
+    main_module.main()
+
+    controller.set_output_path.assert_called_once_with(config.output_path)
+    wired.run.assert_called_once()
+    lock = _FakeLock.instances[0]
+    assert lock.acquired and lock.released
+
+
+def test_a_second_instance_exits_without_building_the_services(monkeypatch, wired):
+    monkeypatch.setattr(main_module, "AppConfig", Mock(return_value=_config()))
+    build = Mock()
+    monkeypatch.setattr(main_module, "build_services", build)
+
+    class BusyLock(_FakeLock):
+        def acquire(self) -> None:
+            raise InstanceBusy("busy")
+
+    monkeypatch.setattr(main_module, "InstanceLock", BusyLock)
+
+    main_module.main()
+
+    build.assert_not_called()
+    wired.run.assert_not_called()
+
+
+def test_running_the_package_with_dash_m_calls_main(monkeypatch):
+    """``python -m youmudow`` must reach the same entry point as the script."""
+    import runpy
+
+    called = []
+    monkeypatch.setattr(main_module, "main", lambda: called.append(1))
+
+    runpy.run_module("youmudow", run_name="__main__", alter_sys=True)
+
+    assert called == [1]

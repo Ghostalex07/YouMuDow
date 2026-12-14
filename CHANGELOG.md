@@ -2,6 +2,57 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.32.0] - 2026-12-14
+
+### Added
+
+- `settings get KEY`, `settings set KEY VALUE`, `settings list`,
+  `settings unset KEY` and `settings reset` in the CLI, alongside the existing
+  `--get/--set/--json` forms
+- `queue rm URL` removes entries from the saved queue, and
+  `queue export [--json|--csv PATH]` prints or writes it
+- `history rm URL...` deletes finished downloads by URL
+- `download --list-formats URL` shows the formats yt-dlp offers for a video
+- Pasting or dropping several links at once queues them as a batch instead of
+  searching the first one
+- A desktop notification reports how many downloads finished and how many
+  failed when the queue drains (`notify_when_done` turns it off)
+- The queue context menu can copy the source URL or the equivalent yt-dlp
+  command, and the tray menu gained "Pause or resume" and
+  "Open downloads folder"
+- `.pre-commit-config.yaml` runs ruff and mypy on every commit, and
+  `make coverage-html` / `make clean` wrap the common chores
+- The README documents the pipx, uv and pip install routes next to the
+  prebuilt executable and the source checkout
+- Keyboard accessibility coverage: every documented shortcut is checked, plus
+  the focus order of the search box and the focus grab of dialogs
+- A scheduled end-to-end workflow (`e2e.yml`) that runs the opt-in real-yt-dlp
+  tests weekly and on demand
+- A `make ci` target that mirrors the lint, format, type and test gates
+
+### Changed
+
+- `ui/window.py` is split into `window_layout.py` (widget construction) and
+  `window_commands.py` (menu, library and maintenance commands); behaviour and
+  the public surface of `MainWindow` are unchanged
+- Test coverage is enforced on statements and documented exclusions, and now
+  sits at 98 % with only justified `pragma: no cover` markers
+- `cli.py` is just the argument dispatch; the commands live in
+  `cli_commands.py`
+- `LICENSE` metadata uses the SPDX string form, which removes the setuptools
+  deprecation warning
+
+### Fixed
+
+- `queue add` no longer crashes when the saved queue contains a corrupt entry;
+  the unreadable entries are dropped instead of aborting the rewrite
+- The integration `pump()` helper lives in its own module so the unit and
+  integration conftests can no longer shadow each other under `--cov`
+- A download whose file was deleted between `stat()` and the sort no longer
+  aborts the library scan
+- Polling tests use events instead of sleeps where a sleep was masking races,
+  and the suite passes on Windows and with the minimum Pillow again
+
 ## [1.31.7] - 2026-12-13
 
 ### Added

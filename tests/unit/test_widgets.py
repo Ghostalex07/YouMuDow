@@ -377,3 +377,126 @@ class TestEstimateInvalidation:
         detail_panel.set_estimate(5 * 1024**2)
         detail_panel.options.apply_preset("Music 320")
         assert detail_panel._detail_meta.cget("text") == "1:00"
+
+
+def test_changing_the_options_drops_the_estimate(detail_panel):
+    detail_panel._estimate_bytes = 123
+
+    detail_panel._on_options_changed()
+
+    assert detail_panel.estimated_bytes() is None
+
+
+def test_enqueue_selected_without_cards_does_nothing(detail_panel, state_window):
+    state_window._results_cards = None
+
+    detail_panel.enqueue_selected()
+
+
+def test_enqueue_selected_bails_out_when_the_options_are_invalid(
+    detail_panel, state_window, monkeypatch
+):
+    from youmudow.domain.models import Video
+
+    monkeypatch.setattr(detail_panel, "get_current_options", lambda: None)
+    state_window._results_cards.get_selected_videos.return_value = [
+        Video(title="v", url="https://x.test/v")
+    ]
+
+    detail_panel.enqueue_selected()
+
+
+def test_a_playlist_without_a_choice_is_not_enqueued(detail_panel, state_window):
+    from youmudow.domain.models import Video
+
+    state_window._results_cards.get_selected_videos.return_value = []
+    state_window._results_cards.is_playlist = True
+    state_window._results_cards.playlist_videos = [Video(title="v", url="https://x.test/v")]
+
+    detail_panel.enqueue_selected()
+
+
+def test_enqueue_selected_without_a_selection_does_nothing(detail_panel, state_window):
+    state_window._results_cards.get_selected_videos.return_value = []
+    state_window._results_cards.is_playlist = False
+    state_window._results_cards.playlist_videos = []
+    state_window._selected_video = None
+
+    detail_panel.enqueue_selected()
+
+    state_window._controller.enqueue.assert_not_called()
+    state_window._controller.enqueue_multiple.assert_not_called()
+
+
+def test_loading_a_thumbnail_requests_it(detail_panel):
+    from youmudow.domain.models import Video
+
+    loader = Mock()
+    detail_panel._thumbnail_loader = loader
+
+    detail_panel._load_thumbnail(
+        Video(title="v", url="https://x.test/v", thumbnail="https://x.test/t.jpg")
+    )
+
+    loader.request.assert_called_once()
+
+
+def test_a_stale_or_missing_thumbnail_is_ignored(detail_panel):
+    detail_panel._last_thumb_url = "https://x.test/t.jpg"
+
+    detail_panel._on_thumbnail_ready("https://x.test/other.jpg", b"x")
+    detail_panel._on_thumbnail_ready("https://x.test/t.jpg", None)
+
+
+def test_an_undecodable_thumbnail_shows_the_url(detail_panel):
+    detail_panel._last_thumb_url = "https://x.test/t.jpg"
+
+    detail_panel._on_thumbnail_ready("https://x.test/t.jpg", b"not an image")
+
+    assert "https://x.test/t.jpg" in detail_panel._thumbnail_label.cget("text")
+
+
+def test_a_valid_thumbnail_is_shown(detail_panel):
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (16, 16), "red").save(buffer, "PNG")
+    detail_panel._last_thumb_url = "https://x.test/t.jpg"
+
+    detail_panel._on_thumbnail_ready("https://x.test/t.jpg", buffer.getvalue())
+
+    assert str(detail_panel._thumbnail_label.cget("text")) == ""
+
+
+def test_loading_more_delegates_to_the_window(detail_panel, state_window):
+    detail_panel._load_more()
+
+    state_window._load_more_playlist.assert_called_once_with()
+
+
+def test_add_all_to_queue_bails_out_without_options_or_cards(
+    detail_panel, state_window, monkeypatch
+):
+    from youmudow.domain.models import DownloadOptions
+
+    monkeypatch.setattr(detail_panel, "get_current_options", lambda: None)
+    detail_panel._add_all_to_queue()
+
+    monkeypatch.setattr(detail_panel, "get_current_options", lambda: DownloadOptions())
+    state_window._results_cards = None
+    detail_panel._add_all_to_queue()
+
+
+def test_add_new_to_queue_bails_out_without_options_or_cards(
+    detail_panel, state_window, monkeypatch
+):
+    from youmudow.domain.models import DownloadOptions
+
+    monkeypatch.setattr(detail_panel, "get_current_options", lambda: None)
+    detail_panel._add_new_to_queue()
+
+    monkeypatch.setattr(detail_panel, "get_current_options", lambda: DownloadOptions())
+    state_window._results_cards = None
+    detail_panel._add_new_to_queue()

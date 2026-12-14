@@ -62,3 +62,57 @@ def test_export_creates_missing_parent_directories(tmp_path):
     destination = export_diagnostics(tmp_path / "nested" / "dir" / "diag.txt")
     assert destination.exists()
     assert isinstance(destination, Path)
+
+
+def test_a_missing_ffmpeg_is_reported(monkeypatch):
+    from youmudow.app import diagnostics
+
+    def explode(*_args, **_kwargs):
+        raise OSError("not found")
+
+    monkeypatch.setattr(diagnostics.subprocess, "run", explode)
+    assert diagnostics._ffmpeg_version() == "not found"
+
+
+def test_ffmpeg_without_output_is_reported(monkeypatch):
+    from types import SimpleNamespace
+
+    from youmudow.app import diagnostics
+
+    monkeypatch.setattr(
+        diagnostics.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout="", returncode=0)
+    )
+    assert diagnostics._ffmpeg_version() == "not found"
+
+
+def test_a_missing_log_file_has_an_empty_tail(monkeypatch, tmp_path):
+    from youmudow.app import diagnostics
+
+    monkeypatch.setattr(diagnostics, "CONFIG_DIR", tmp_path / "nowhere")
+    assert diagnostics._log_tail() == ""
+
+
+def test_the_log_tail_hides_the_home_directory(tmp_path, monkeypatch):
+    from youmudow.app import diagnostics
+
+    log = tmp_path / diagnostics.LOG_FILE_NAME
+    log.write_text(f"line one\n{Path.home()}/Music/song.mp3\n", encoding="utf-8")
+    monkeypatch.setattr(diagnostics, "CONFIG_DIR", tmp_path)
+
+    tail = diagnostics._log_tail()
+
+    assert str(Path.home()) not in tail
+    assert "~/Music/song.mp3" in tail
+
+
+def test_the_current_config_has_every_default_key(tmp_path, monkeypatch):
+    from youmudow.app import diagnostics
+
+    monkeypatch.setattr(diagnostics, "AppConfig", lambda: _Config())
+    snapshot = diagnostics._current_config()
+    assert set(snapshot) == set(diagnostics.DEFAULT_CONFIG)
+
+
+class _Config:
+    def get(self, key, default=None):
+        return default

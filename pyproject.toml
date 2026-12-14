@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "youmudow"
-version = "1.31.7"
+version = "1.32.0"
 description = "Music & Video Downloader - A modern desktop application"
 readme = "README.md"
 license = "MIT"
@@ -62,11 +62,13 @@ markers = [
 
 [tool.coverage.run]
 source = ["youmudow"]
-branch = true
+# Statements, not branches: the gate is 100 % of executable statements, and the
+# few unreachable branches (platform-only fonts, a property that raises instead
+# of returning None) carry a justified `pragma: no cover` where it matters.
 concurrency = ["thread"]
 
 [tool.coverage.report]
-fail_under = 88
+fail_under = 100
 skip_covered = true
 show_missing = true
 exclude_also = [

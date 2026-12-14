@@ -245,3 +245,199 @@ def test_stop_from_a_worker_thread_never_touches_tk(root, pump):
     pump.call_soon(lambda: ran.append("late"))
     root.run_pending()
     assert ran == []
+
+
+def test_start_after_close_does_nothing(root):
+    pump = TkEventPump(root)
+    pump.start()
+    pump.stop()
+
+    pump.start()
+
+    assert pump.running is False
+    assert root.scheduled == []
+
+
+def test_stop_tolerates_a_token_that_tk_rejects(root):
+    pump = TkEventPump(root)
+    pump.start()
+    root.after_cancel = Mock(side_effect=tk.TclError("window is gone"))
+
+    pump.stop()
+
+    assert pump.running is False
+
+
+def test_call_soon_after_stop_is_dropped(root):
+    pump = TkEventPump(root)
+    pump.start()
+    pump.stop()
+    ran = []
+
+    pump.call_soon(ran.append, 1)
+
+    assert ran == []
+
+
+def test_waking_tolerates_a_cancel_that_tk_rejects(root):
+    pump = TkEventPump(root)
+    pump.start()
+    root.after_cancel = Mock(side_effect=RuntimeError("window is gone"))
+
+    pump.call_soon(lambda: None)
+
+    assert pump.running is True
+
+
+def test_scheduling_stops_when_the_root_is_gone(root):
+    pump = TkEventPump(root)
+    pump.start()
+    root.after = Mock(side_effect=tk.TclError("window is gone"))
+
+    pump.call_soon(lambda: None)
+
+    assert pump.running is False
+
+
+def test_a_failing_callback_is_logged_and_the_batch_continues(root, caplog):
+    import logging
+
+    pump = TkEventPump(root)
+    pump.start()
+    ran = []
+
+    def explode():
+        raise RuntimeError("boom")
+
+    pump.call_soon(explode)
+    pump.call_soon(ran.append, "ok")
+
+    with caplog.at_level(logging.ERROR, logger="youmudow.ui.background"):
+        root.run_pending()
+
+    assert ran == ["ok"]
+    assert "marshalled UI callback failed" in caplog.text
+
+
+def test_a_drain_that_runs_after_stop_does_nothing(root):
+    pump = TkEventPump(root)
+    pump.start()
+    _token, (callback, args) = root.scheduled.pop(0)
+    pump.stop()
+
+    callback(*args)
+
+    assert pump.running is False
+
+
+def test_stopping_inside_a_callback_drops_the_rest_of_the_batch(root):
+    pump = TkEventPump(root)
+    pump.start()
+    ran = []
+
+    def stopper():
+        ran.append("stopper")
+        pump.stop()
+
+    pump.call_soon(stopper)
+    pump.call_soon(ran.append, "after")
+
+    root.run_pending()
+
+    assert ran == ["stopper"]
+
+
+def test_call_latest_after_stop_is_dropped(root):
+    pump = TkEventPump(root)
+    pump.start()
+    pump.stop()
+    ran = []
+
+    pump.call_latest(lambda: ran.append(1))
+
+    assert ran == []
+
+
+def test_waking_without_a_scheduled_token_reschedules(root):
+    pump = TkEventPump(root)
+    pump.start()
+    pump._after_token = None
+    before = len(root.after_delays)
+
+    pump.call_soon(lambda: None)
+
+    assert len(root.after_delays) == before + 1
+
+
+def test_scheduling_while_stopped_does_nothing(root):
+    pump = TkEventPump(root)
+
+    pump._schedule(10)
+
+    assert root.scheduled == []
+
+
+def test_a_full_batch_drains_and_schedules_the_active_delay(root):
+    pump = TkEventPump(root)
+    pump.start()
+    for _ in range(100):
+        pump.call_soon(lambda: None)
+    _token, (drain, args) = root.scheduled.pop()
+
+    drain(*args)
+
+    assert root.after_delays[-1] == pump._active_ms
+
+
+def test_stopping_on_the_last_task_of_a_batch_skips_the_rest(root):
+    pump = TkEventPump(root)
+    pump.start()
+    ran = []
+    for _ in range(99):
+        pump.call_soon(ran.append, 1)
+    pump.call_soon(pump.stop)
+
+    root.run_pending()
+
+    assert ran == [1] * 99
+
+
+def test_run_in_background_reports_the_result_on_the_scheduler():
+    from youmudow.ui.background import run_in_background
+
+    owner = Mock()
+    thread = run_in_background(owner, lambda: 42, Mock())
+    thread.join(2)
+
+    owner._schedule.assert_called_once()
+    assert owner._schedule.call_args.args[1] == 42
+
+
+def test_run_in_background_reports_a_failure():
+    from youmudow.ui.background import run_in_background
+
+    owner = Mock()
+    on_error = Mock()
+
+    def explode():
+        raise RuntimeError("boom")
+
+    thread = run_in_background(owner, explode, Mock(), on_error=on_error)
+    thread.join(2)
+
+    owner._schedule.assert_called_once()
+    assert isinstance(owner._schedule.call_args.args[1], RuntimeError)
+
+
+def test_run_in_background_without_an_error_handler_only_logs():
+    from youmudow.ui.background import run_in_background
+
+    owner = Mock()
+
+    def explode():
+        raise RuntimeError("boom")
+
+    thread = run_in_background(owner, explode, Mock())
+    thread.join(2)
+
+    owner._schedule.assert_not_called()

@@ -35,3 +35,13 @@ def test_the_current_page_is_still_applied():
     search.on_page_result(search.generation, 1, [video])
 
     w._results_cards.update_results.assert_called_once_with([video])
+
+
+def test_starting_a_search_without_the_widgets_is_a_noop():
+    w = _window()
+    w._search_bar = None
+
+    WindowSearch(w).start()
+
+    w._results_cards.clear_results.assert_not_called()
+    w._controller.search.assert_not_called()

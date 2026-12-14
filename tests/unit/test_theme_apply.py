@@ -8,6 +8,7 @@ import os
 import tkinter as tk
 from tkinter import ttk
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -248,3 +249,35 @@ class TestApplyTheme:
         mgr = StyleManager(root)
         mgr.configure(DARK_COLORS)
         assert mgr.style.lookup("Modern.Treeview", "background")
+
+
+def test_a_rule_that_tcl_rejects_is_tolerated(monkeypatch):
+    import tkinter as tk
+
+    from youmudow.ui.styles import theme_apply
+
+    def boom(widget, colors):
+        raise tk.TclError("no")
+
+    monkeypatch.setitem(theme_apply._RULES, "Frame", boom)
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        theme_apply.apply_theme_colors(tk.Frame(root), object())
+    finally:
+        root.destroy()
+
+
+class TestUnconfiguredStyleManager:
+    def test_styling_is_skipped_until_colors_are_configured(self, root):
+        manager = StyleManager(root)
+        manager._style = Mock()
+
+        manager._apply_base_styles()
+        manager._apply_widget_styles()
+        manager._apply_custom_widgets()
+
+        manager._style.configure.assert_not_called()
+        manager._style.map.assert_not_called()
+        manager._style.theme_use.assert_not_called()

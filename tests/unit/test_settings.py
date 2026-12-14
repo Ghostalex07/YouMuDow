@@ -50,3 +50,35 @@ def test_history_entries_are_trimmed_and_blanks_dropped():
 def test_coerce_setting_passes_unknown_keys_through():
     marker = object()
     assert coerce_setting("future_flag", marker) is marker
+
+
+def test_unknown_keys_are_returned_untouched():
+    assert coerce_setting("not_a_setting", 7) == 7
+
+
+def test_booleans_accept_the_usual_spellings():
+    assert coerce_setting("subtitles", " YES ") is True
+    assert coerce_setting("subtitles", "off") is False
+    assert coerce_setting("subtitles", 0) is False
+    assert coerce_setting("subtitles", object()) is False
+
+
+def test_integers_reject_booleans_and_junk():
+    assert coerce_setting("max_retries", True) == DEFAULT_SETTINGS["max_retries"]
+    assert coerce_setting("max_retries", "junk") == DEFAULT_SETTINGS["max_retries"]
+    assert coerce_setting("max_retries", "4") == 4
+
+
+def test_history_drops_blanks_and_non_strings_are_stringified():
+    assert coerce_setting("search_history", "nope") == []
+    assert coerce_setting("search_history", [None, " a ", "", 3]) == ["a", "3"]
+
+
+def test_normalize_preserves_unknown_keys_from_newer_versions():
+    normalized = normalize_settings({"max_retries": "3", "future_key": "kept"})
+    assert normalized["max_retries"] == 3
+    assert normalized["future_key"] == "kept"
+
+
+def test_unrecognised_boolean_text_falls_back_to_the_default():
+    assert coerce_setting("subtitles", "maybe") is False

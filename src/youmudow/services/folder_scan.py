@@ -33,16 +33,19 @@ def media_files(folder: Path, extensions: Iterable[str] = MEDIA_EXTENSIONS) -> l
     wanted = {ext.lower() for ext in extensions}
     if not folder.is_dir():
         return []
-    found: list[ScannedFile] = []
+    found: list[tuple[float, ScannedFile]] = []
     for path in folder.rglob("*"):
         if path.suffix.lower() not in wanted or not path.is_file():
             continue
         try:
-            found.append(ScannedFile(path=path, size=path.stat().st_size))
+            info = path.stat()
         except OSError:
+            # The file was removed (or became unreadable) between the directory
+            # listing and this stat: skip it instead of failing the whole scan.
             continue
-    found.sort(key=lambda item: item.path.stat().st_mtime, reverse=True)
-    return found
+        found.append((info.st_mtime, ScannedFile(path=path, size=info.st_size)))
+    found.sort(key=lambda item: item[0], reverse=True)
+    return [item for _, item in found]
 
 
 def find_orphans(files: Iterable[ScannedFile], known_paths: Iterable[str]) -> list[ScannedFile]:

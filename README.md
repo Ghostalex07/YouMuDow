@@ -62,21 +62,55 @@ A modern music & video downloader with real-time progress, persistent configurat
 
 ## Installation
 
-### From source
+There are several ways to get it; pick the one that matches how you like to install software.
+
+### Prebuilt executable (nothing to install)
+
+Download the latest release from the [Releases page](https://github.com/Ghostalex07/YouMuDow/releases), unzip it and run `YouMuDow` (`YouMuDow.exe` on Windows). Only ffmpeg is needed alongside it.
+
+### pipx (isolated, easy to uninstall)
+
+```bash
+pipx install "git+https://github.com/Ghostalex07/YouMuDow.git"
+youmudow            # desktop app
+youmudow-cli --help # command line
+```
+
+`pipx uninstall youmudow` removes it cleanly.
+
+### uv
+
+```bash
+uv tool install "git+https://github.com/Ghostalex07/YouMuDow.git"
+youmudow
+```
+
+Upgrade later with `uv tool upgrade youmudow` (pipx: rerun the install command).
+
+### pip (into the active environment)
+
+```bash
+pip install "git+https://github.com/Ghostalex07/YouMuDow.git"
+```
+
+YouMuDow is not published on PyPI, so install it from the repository as shown above.
+
+The three Python installers need Python 3.10+, tkinter and ffmpeg on the machine:
+
+```bash
+sudo apt install python3-tk ffmpeg        # Debian/Ubuntu
+sudo dnf install python3-tkinter ffmpeg   # Fedora
+```
+
+### From source (development)
 
 ```bash
 git clone https://github.com/Ghostalex07/YouMuDow.git
 cd YouMuDow
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e .
+pip install -e ".[dev]"
 youmudow
 ```
-
-Linux: `sudo apt install python3-tk` (Debian/Ubuntu) or `sudo dnf install python3-tkinter` (Fedora).
-
-### Download executable
-
-Download the latest release from the [Releases page](https://github.com/Ghostalex07/YouMuDow/releases). ffmpeg must be installed separately.
 
 ### ffmpeg
 
@@ -108,6 +142,9 @@ youmudow-cli search "lofi beats" --limit 10 --json
 youmudow-cli history --limit 20 --json
 youmudow-cli queue
 youmudow-cli queue --clear
+youmudow-cli settings get output_path
+youmudow-cli settings set max_retries 3
+youmudow-cli settings list
 youmudow-cli doctor          # check ffmpeg, yt-dlp, folders and the database
 youmudow-cli download "https://www.youtube.com/playlist?list=..." --limit 25
 youmudow-cli download --from-file urls.txt --format mp3 --json
@@ -187,7 +224,7 @@ Settings live in the OS config directory as JSON:
 
 | File | Contents |
 |---|---|
-| `config.json` | format, quality, output folder, `playlist_limit`, `max_retries`, `minimize_to_tray`, theme, cookies, search history |
+| `config.json` | format, quality, output folder, `playlist_limit`, `max_retries`, `minimize_to_tray`, `notify_when_done`, theme, cookies, search history |
 | `youmudow.db` | SQLite library: download history, pending queue and subscriptions (WAL mode) |
 | `youmudow.log` | application log (rotates at 5 MB, three backups) |
 

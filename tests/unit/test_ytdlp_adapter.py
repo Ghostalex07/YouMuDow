@@ -1686,3 +1686,41 @@ class TestUnsupportedUrlGuard:
         assert result.status is DownloadStatus.ERROR
         assert "unsupported" in (result.error_message or "").lower()
         run.assert_not_called()
+
+
+def test_get_formats_returns_empty_when_the_process_cannot_run(monkeypatch):
+    """A missing/broken yt-dlp must degrade to "no formats", never raise."""
+    adapter = YtdlpAdapter(YtdlpConfig())
+
+    def explode(args, timeout):
+        raise subprocess.SubprocessError("cannot spawn")
+
+    monkeypatch.setattr("youmudow.adapters.ytdlp_adapter.run_capture", explode)
+
+    assert adapter.get_formats("https://x.test/v") == []
+
+
+def test_get_playlist_videos_defaults_to_fifty_entries(monkeypatch):
+    adapter = YtdlpAdapter(YtdlpConfig())
+    seen = {}
+
+    def fake_run(args, timeout, cancel_event=None):
+        seen["args"] = args
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr("youmudow.adapters.ytdlp_adapter.run_capture", fake_run)
+
+    assert adapter.get_playlist_videos("https://x.test/list", limit=None) == []
+    assert seen["args"][seen["args"].index("--playlist-end") + 1] == "50"
+
+
+def test_download_start_logs_chapter_embedding_when_enabled():
+    config = YtdlpConfig(add_chapters=True)
+    adapter = YtdlpAdapter(config)
+    lines = []
+    adapter.set_log_callback(lines.append)
+    video = Video(title="Song", url="https://x.test/v", options=DownloadOptions())
+
+    adapter._log_download_start(video, "mp3")
+
+    assert any(line.startswith("[METADATA] Embedding:") and "chapters" in line for line in lines)

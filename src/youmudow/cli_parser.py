@@ -166,6 +166,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="describe what would be downloaded without touching the network",
     )
+    download.add_argument(
+        "--list-formats",
+        dest="list_formats",
+        action="store_true",
+        help="print the available formats for the URL and exit without downloading",
+    )
     download.add_argument("--proxy", help="route yt-dlp through this proxy")
     download.add_argument(
         "--retries",
@@ -274,9 +280,21 @@ def build_parser() -> argparse.ArgumentParser:
         dest="csv_path",
         help="write the rows to this CSV file",
     )
+    history.add_argument(
+        "history_command",
+        nargs="?",
+        choices=["rm"],
+        help="`rm` deletes the rows for the URLs that follow",
+    )
+    history.add_argument("urls", nargs="*", help="URLs whose rows should be deleted")
     history.set_defaults(func=cli._cmd_history)
 
-    queue = subparsers.add_parser("queue", help="show or clear the saved queue")
+    queue = subparsers.add_parser(
+        "queue",
+        help="show, add, remove or run the saved queue",
+        description="Show the saved queue (default), add URLs, remove a URL, run it, "
+        "or clear it with --clear.",
+    )
     queue.add_argument(
         "--clear",
         action="store_true",
@@ -284,13 +302,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     queue.add_argument("--json", dest="as_json", action="store_true", help="print JSON")
     queue.add_argument(
+        "--csv",
+        type=Path,
+        dest="csv_path",
+        help="with `export`, write the queue to this CSV file",
+    )
+    queue.add_argument(
         "queue_command",
         nargs="?",
-        choices=["list", "add", "run"],
+        choices=["list", "add", "rm", "run", "export"],
         default="list",
-        help="list the queue (default), add URLs, or run the saved queue",
+        help="list (default), add URLs, remove a URL, export it or run it",
     )
-    queue.add_argument("urls", nargs="*", help="URLs to add when using `queue add`")
+    queue.add_argument("urls", nargs="*", help="URLs to add or remove")
     queue.set_defaults(func=cli._cmd_queue)
 
     library = subparsers.add_parser("library", help="inspect and repair the library")
@@ -339,7 +363,21 @@ def build_parser() -> argparse.ArgumentParser:
     update = subparsers.add_parser("update", help="check for a newer YouMuDow release")
     update.set_defaults(func=cli._cmd_update)
 
-    settings = subparsers.add_parser("settings", help="read or change configuration values")
+    settings = subparsers.add_parser(
+        "settings",
+        help="read or change configuration values",
+        description="Read or change configuration values. Examples: "
+        "`settings get output_path`, `settings set max_retries 3`, `settings list`, "
+        "`settings unset max_retries`, `settings reset`.",
+    )
+    settings.add_argument(
+        "settings_command",
+        nargs="?",
+        choices=("get", "set", "list", "unset", "reset"),
+        help="action: get KEY, set KEY VALUE, list, unset KEY or reset",
+    )
+    settings.add_argument("key", nargs="?", help="setting name (used by get and set)")
+    settings.add_argument("value", nargs="?", help="value to store (used by set)")
     settings.add_argument(
         "--set",
         dest="assignments",

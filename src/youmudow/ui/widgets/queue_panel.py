@@ -1,5 +1,7 @@
 """Download queue panel for YouMuDow."""
 
+import logging
+import shlex
 import tkinter as tk
 import webbrowser
 from tkinter import ttk
@@ -13,6 +15,8 @@ from youmudow.ui.protocols import MainWindowProtocol
 from youmudow.ui.styles.constants import FONT, SPACING, _c
 from youmudow.ui.typed import setattr_any
 from youmudow.ui.widgets.components.empty_state import EmptyState
+
+logger = logging.getLogger(__name__)
 
 _STATUS_DISPLAY: dict[DownloadStatus, tuple[str, str]] = {
     DownloadStatus.READY: ("Queued", "-"),
@@ -350,4 +354,18 @@ class QueuePanel(tk.Frame):
             command=lambda: self._mw._controller.remove_from_queue(video),
         )
         menu.add_command(label=t("Open in browser"), command=lambda: webbrowser.open(video.url))
+        menu.add_separator()
+        menu.add_command(label=t("Copy source URL"), command=lambda: self._copy(video.url))
+        menu.add_command(
+            label=t("Copy yt-dlp command"),
+            command=lambda: self._copy(f"yt-dlp {shlex.quote(video.url)}"),
+        )
         menu.tk_popup(event.x_root, event.y_root)
+
+    def _copy(self, text: str) -> None:
+        """Put a string on the clipboard so it can be pasted elsewhere."""
+        try:
+            self._mw._root.clipboard_clear()
+            self._mw._root.clipboard_append(text)
+        except tk.TclError as exc:  # pragma: no cover - the clipboard needs a window
+            logger.debug("Could not copy to the clipboard: %s", exc)

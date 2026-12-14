@@ -12,7 +12,7 @@ from youmudow.app.config import AppConfig
 from youmudow.app.controller import AppController
 from youmudow.app.state import AppMode, AppState
 from youmudow.domain.enums import DownloadStatus
-from youmudow.domain.models import Video
+from youmudow.domain.models import HistoryEntry, Video
 from youmudow.services.thumbnail_service import ThumbnailService
 
 
@@ -69,10 +69,7 @@ class TestAppController:
     def test_search_url_calls_get_metadata(self, controller):
         url = "https://youtube.com/watch?v=test"
         controller.search_url(url)
-        import time
-
-        time.sleep(0.1)
-        controller._search_service.get_metadata.assert_called()
+        _wait_until(lambda: controller._search_service.get_metadata.called)
 
     def test_enqueue(self, controller):
         v = Video(title="Test", url="url")
@@ -791,3 +788,296 @@ def test_cancel_search_kills_the_playlist_fetch_in_flight():
     thread.join(2)
 
     assert not thread.is_alive()
+
+
+def _mocked_controller(**extras):
+    service = extras.pop("search_service", Mock())
+    downloads = extras.pop("download_service", Mock())
+    state = extras.pop("state_manager", Mock())
+    controller = AppController(
+        search_service=service,
+        download_service=downloads,
+        thumbnail_service=Mock(),
+        state_manager=state,
+        **extras,
+    )
+    return controller, service, downloads, state
+
+
+def test_a_failed_format_lookup_still_reports_no_estimate():
+    controller, service, _downloads, _state = _mocked_controller()
+    service.get_formats.side_effect = RuntimeError("no formats")
+    video = Video(title="v", url="https://x.test/v")
+    seen = []
+    controller._formats_ready_callback = lambda video, size: seen.append((video, size))
+
+    controller._load_formats_worker(video)
+
+    assert seen == [(video, None)]
+
+
+def test_a_failing_formats_callback_is_swallowed():
+    controller, service, _downloads, _state = _mocked_controller()
+    service.get_formats.return_value = []
+
+    def explode(_video, _size):
+        raise RuntimeError("callback")
+
+    controller._formats_ready_callback = explode
+    controller._load_formats_worker(Video(title="v", url="https://x.test/v"))
+
+
+def test_a_failed_search_sets_the_error_state():
+    controller, service, _downloads, state = _mocked_controller()
+    service.search.side_effect = RuntimeError("boom")
+
+    controller.search("query")
+    controller._search_thread.join(3)
+
+    assert "search failed" in state.set_error.call_args.args[0].lower()
+
+
+def test_a_failed_url_search_sets_the_error_state():
+    controller, service, _downloads, state = _mocked_controller()
+    service.get_metadata.side_effect = RuntimeError("boom")
+
+    controller.search_url("https://x.test/v")
+    controller._url_search_thread.join(3)
+
+    assert "failed to fetch" in state.set_error.call_args.args[0].lower()
+
+
+def test_a_url_search_superseded_before_the_fetch_is_dropped():
+    controller, service, _downloads, state = _mocked_controller()
+
+    def bump(_url):
+        controller._search_epoch += 1
+        return Video(title="late", url="https://x.test/v")
+
+    service.get_metadata.side_effect = bump
+    controller.search_url("https://x.test/v")
+    controller._url_search_thread.join(3)
+
+    state.set_error.assert_not_called()
+
+
+def test_enqueue_new_skips_urls_the_library_knows():
+    store = Mock()
+    store.has_url.return_value = True
+    controller, _service, _downloads, _state = _mocked_controller(library_store=store)
+
+    assert controller.enqueue_new([Video(title="a", url="https://x.test/a")]) == (0, 1)
+
+
+def test_enqueue_new_skips_videos_that_were_not_queued():
+    controller, _service, _downloads, state = _mocked_controller()
+    state.get_queue.return_value = []
+
+    assert controller.enqueue_new([Video(title="a", url="https://x.test/a")]) == (0, 1)
+
+
+def test_enqueue_urls_skips_ones_already_waiting():
+    controller, _service, _downloads, state = _mocked_controller()
+    state.get_queue.return_value = [Video(title="a", url="https://x.test/a")]
+
+    assert controller.enqueue_urls(["https://x.test/a"]) == 0
+
+
+def test_restoring_the_queue_mirrors_it_into_the_state():
+    controller, _service, downloads, state = _mocked_controller()
+    video = Video(title="a", url="https://x.test/a")
+    downloads.restore_queue.return_value = 1
+    downloads.queued_videos.return_value = [video]
+
+    assert controller.restore_queue() == 1
+    state.add_to_queue.assert_called_once_with(video)
+
+
+def test_library_helpers_are_empty_without_a_store():
+    controller, _service, _downloads, _state = _mocked_controller()
+
+    assert controller.scan_library_folder() == []
+    assert controller.import_scanned_files([]) == 0
+    assert controller.search_library("x") == []
+    assert controller.find_duplicates() == []
+    assert controller.library_stats()["count"] == 0
+
+
+def test_a_queue_move_that_did_not_happen_is_not_forwarded():
+    controller, _service, downloads, state = _mocked_controller()
+    state.move_in_queue.return_value = False
+
+    assert controller.move_in_queue(Video(title="a", url="https://x.test/a"), 0) is False
+    downloads.move_in_queue.assert_not_called()
+
+
+def test_auto_shutdown_waits_for_pending_work_and_new_failures():
+    controller, _service, downloads, state = _mocked_controller()
+    state.get_failed_downloads.return_value = []
+    downloads.queue_size = 0
+    downloads.active_count = 0
+    controller.arm_shutdown()
+
+    downloads.queue_size = 1
+    assert controller.should_auto_shutdown() is False
+
+    downloads.queue_size = 0
+    assert controller.should_auto_shutdown() is True
+
+    state.get_failed_downloads.return_value = [Video(title="f", url="https://x.test/f")]
+    assert controller.should_auto_shutdown() is False
+
+
+def test_unremovable_duplicates_are_skipped(tmp_path):
+    from youmudow.domain.duplicates import DuplicateGroup
+
+    controller, _service, _downloads, _state = _mocked_controller()
+    entry = HistoryEntry(
+        title="a",
+        url="https://x.test/a",
+        uploader="",
+        file_format="mp3",
+        output_path=str(tmp_path),
+        downloaded_at="2026-01-01T00:00:00",
+    )
+    group = DuplicateGroup(keep=entry, extras=(entry,))
+
+    assert controller.delete_duplicates([group]) == (0, 0)
+
+
+def test_a_search_superseded_while_thumbnails_load_is_dropped():
+    """A newer search started mid-enrichment must win; the older result is dropped."""
+    controller, service, _downloads, state = _mocked_controller()
+    service.search.return_value = [Video(title="a", url="https://x.test/a")]
+
+    def bump(_video):
+        controller._search_epoch += 1
+
+    controller._apply_thumbnail = bump
+
+    controller._perform_search("query", 0)
+
+    state.set_search_results.assert_not_called()
+    assert state.set_state.call_args.args[0] is AppState.IDLE
+
+
+def test_an_empty_url_search_does_nothing():
+    controller, service, _downloads, state = _mocked_controller()
+
+    controller.search_url("")
+
+    service.get_metadata.assert_not_called()
+    state.set_state.assert_not_called()
+
+
+def test_a_url_search_that_fails_after_being_superseded_is_dropped():
+    controller, service, _downloads, state = _mocked_controller()
+
+    def bump_then_fail(_url):
+        controller._search_epoch += 1
+        raise RuntimeError("boom")
+
+    service.get_metadata.side_effect = bump_then_fail
+
+    controller._perform_search_url("https://x.test/v", 0)
+
+    state.set_error.assert_not_called()
+
+
+def test_search_library_returns_the_matching_history_entries():
+    entries = [
+        HistoryEntry(
+            title="Song",
+            url="https://x.test/a",
+            uploader="U",
+            file_format="mp3",
+            output_path="/out/a.mp3",
+            downloaded_at="2026-01-01T00:00:00",
+        )
+    ]
+    store = Mock()
+    store.search_history.return_value = entries
+    controller, *_ = _mocked_controller(library_store=store)
+
+    assert controller.search_library("Song") == entries
+    store.search_history.assert_called_once_with("Song")
+
+
+def _history_entry(tmp_path, name, size, duration=180, stamp="2026-01-01T00:00:00"):
+    return HistoryEntry(
+        title=name,
+        url=f"https://x.test/{name}",
+        uploader="U",
+        file_format="mp3",
+        output_path=str(tmp_path / f"{name}.mp3"),
+        downloaded_at=stamp,
+        duration=duration,
+        file_size_bytes=size,
+    )
+
+
+def test_find_duplicates_groups_the_history_by_size_and_duration(tmp_path):
+    store = Mock()
+    store.history.return_value = [
+        _history_entry(tmp_path, "a", 500, stamp="2026-01-02T00:00:00"),
+        _history_entry(tmp_path, "b", 500),
+        _history_entry(tmp_path, "c", 900),
+    ]
+    controller, *_ = _mocked_controller(library_store=store)
+
+    groups = controller.find_duplicates()
+
+    assert [group.keep.title for group in groups] == ["a"]
+    assert [extra.title for extra in groups[0].extras] == ["b"]
+
+
+def test_deleting_a_duplicate_removes_the_file_and_the_history_row(tmp_path):
+    from youmudow.domain.duplicates import DuplicateGroup
+
+    keep = _history_entry(tmp_path, "keep", 500, stamp="2026-01-02T00:00:00")
+    extra = _history_entry(tmp_path, "extra", 500)
+    Path(extra.output_path).write_bytes(b"12345")
+    store = Mock()
+    controller, *_ = _mocked_controller(library_store=store)
+
+    deleted, freed = controller.delete_duplicates([DuplicateGroup(keep=keep, extras=(extra,))])
+
+    assert (deleted, freed) == (1, 500)
+    assert not Path(extra.output_path).exists()
+    store.remove_history.assert_called_once_with(extra)
+
+
+class _VanishingFile:
+    """A path that claims to exist but cannot be measured."""
+
+    def is_file(self) -> bool:
+        return True
+
+    def stat(self):
+        raise OSError("the file was removed while the download finished")
+
+    def __str__(self) -> str:
+        return "/out/gone.mp3"
+
+
+def test_a_file_that_vanishes_before_the_history_write_records_zero_bytes():
+    from youmudow.domain.models import DownloadOptions
+
+    history = Mock()
+    controller, _svc, _dl, _state = _mocked_controller(history_service=history)
+    video = Video(
+        title="Song",
+        url="u",
+        status=DownloadStatus.DONE,
+        options=DownloadOptions(file_format="mp3"),
+    )
+    on_complete = controller._download_service.on_complete.call_args.args[0]
+
+    with (
+        patch("youmudow.services.notification_service.notify"),
+        patch.object(controller, "_resolve_history_path", return_value=_VanishingFile()),
+    ):
+        on_complete(video)
+
+    assert history.add.call_args.kwargs["file_size_bytes"] == 0
+    assert history.add.call_args.kwargs["output_path"] == "/out/gone.mp3"

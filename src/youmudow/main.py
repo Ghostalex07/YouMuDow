@@ -44,5 +44,5 @@ def main() -> None:
         lock.release()
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover - process entry point
     main()

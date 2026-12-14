@@ -1,18 +1,53 @@
 """Tests for the headless HTTP server."""
 
+import io
 import json
+import queue
 import threading
 import urllib.error
 import urllib.request
+from unittest.mock import Mock
 
 import pytest
 
+from youmudow import server as server_module
 from youmudow.app.config import AppConfig
 from youmudow.domain.enums import DownloadStatus
 from youmudow.domain.models import HistoryEntry
 from youmudow.server import make_server
 from youmudow.services.download_service import DownloadService
 from youmudow.services.library_store import LibraryStore
+
+_Handler = server_module._Handler
+
+
+class _FakeHandler:
+    """Just enough state to unit-test the request plumbing."""
+
+    def __init__(self, content_length="0"):
+        self.headers = {"Content-Length": content_length}
+        self.rfile = io.BytesIO(b"")
+        self.connection = Mock()
+        self.close_connection = False
+
+
+def _read_body(handler):
+    return server_module._Handler._read_body(handler)
+
+
+def _drain(handler, length):
+    return server_module._Handler._drain(handler, length)
+
+
+def _quiet_server(tmp_path):
+    service = DownloadService(adapter=FakeAdapter(), default_output_path=tmp_path)
+    httpd = make_server("127.0.0.1", 0, service, token="secret")
+    return httpd, service
+
+
+def _close(httpd, service):
+    httpd.server_close()
+    service.stop()
 
 
 class FakeAdapter:
@@ -565,3 +600,524 @@ def test_reconnecting_with_last_event_id_replays_the_missed_events(server):
 
     assert [e["url"] for e in events] == ["https://x.test/two", "https://x.test/three"]
     assert [e["seq"] for e in events] == [2, 3]
+
+
+def test_an_unsupported_url_is_rejected(server):
+    base, *_ = server
+    status, payload = call(base, "POST", "/api/downloads", {"url": "ftp://example.test/a"})
+    assert status == 400
+    assert "unsupported url" in payload["error"]
+
+
+def test_unknown_formats_and_qualities_are_rejected(server):
+    base, *_ = server
+    bad_format, payload = call(
+        base, "POST", "/api/downloads", {"url": "https://x.test/a", "format": "nonsense"}
+    )
+    assert bad_format == 400
+    assert "unknown format" in payload["error"]
+
+    bad_quality, payload = call(
+        base, "POST", "/api/downloads", {"url": "https://x.test/a", "quality": "nonsense"}
+    )
+    assert bad_quality == 400
+    assert "unknown quality" in payload["error"]
+
+
+def test_a_batch_without_a_urls_list_is_rejected(server):
+    base, *_ = server
+    status, payload = call(base, "POST", "/api/downloads/batch", {"urls": "nope"})
+    assert status == 400
+    assert "urls list" in payload["error"]
+
+
+def _raw_request(server, headers, path="/api/downloads", method="POST"):
+    import http.client
+    from urllib.parse import urlsplit
+
+    base = server[0]
+    parts = urlsplit(base)
+    connection = http.client.HTTPConnection(parts.hostname, parts.port, timeout=5)
+    connection.putrequest(method, path)
+    connection.putheader("Authorization", "Bearer secret")
+    for name, value in headers:
+        connection.putheader(name, value)
+    connection.endheaders()
+    response = connection.getresponse()
+    try:
+        return response.status, response.read()
+    finally:
+        connection.close()
+
+
+def test_an_invalid_content_length_is_rejected(server):
+    status, _body = _raw_request(server, [("Content-Length", "nope")])
+    assert status == 400
+
+
+def test_a_negative_content_length_is_rejected(server):
+    status, _body = _raw_request(server, [("Content-Length", "-5")])
+    assert status == 400
+
+
+def test_a_broken_last_event_id_starts_from_the_beginning(server):
+    import http.client
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(server[0])
+    connection = http.client.HTTPConnection(parts.hostname, parts.port, timeout=5)
+    connection.putrequest("GET", "/api/events")
+    connection.putheader("Authorization", "Bearer secret")
+    connection.putheader("Last-Event-ID", "not-a-number")
+    connection.endheaders()
+    response = connection.getresponse()
+    try:
+        assert response.status == 200
+        assert b": ready" in response.read1(64)
+    finally:
+        connection.close()
+
+
+def test_read_body_rejects_a_non_numeric_length():
+    handler = _FakeHandler("nope")
+    assert _read_body(handler) is None
+
+
+def test_read_body_rejects_an_empty_body():
+    assert _read_body(_FakeHandler("0")) is None
+
+
+def test_drain_stops_when_the_client_has_gone():
+    handler = _FakeHandler("10")
+    handler.connection = Mock()
+    _drain(handler, 1024)
+
+
+def test_drain_swallows_socket_errors():
+    handler = _FakeHandler("10")
+    handler.connection = Mock()
+    handler.rfile = Mock()
+    handler.rfile.read.side_effect = OSError("closed")
+    _drain(handler, 10)
+
+
+def test_a_progress_event_is_dropped_when_the_subscriber_is_full(tmp_path):
+    httpd, service = _quiet_server(tmp_path)
+    try:
+        subscriber = queue.Queue(maxsize=1)
+        subscriber.put_nowait({"event": "PROGRESS"})
+        httpd._subscribers.add(subscriber)
+
+        httpd.broadcast({"event": "PROGRESS", "title": "again"})
+
+        assert subscriber.qsize() == 1
+    finally:
+        _close(httpd, service)
+
+
+def test_a_terminal_event_survives_a_full_subscriber(tmp_path):
+    httpd, service = _quiet_server(tmp_path)
+    try:
+        full = queue.Queue(maxsize=1)
+        full.put_nowait({"event": "PROGRESS"})
+        httpd._subscribers.add(full)
+
+        httpd.broadcast({"event": "COMPLETED", "title": "done"})
+
+        assert full.get_nowait()["event"] == "COMPLETED"
+    finally:
+        _close(httpd, service)
+
+
+def test_an_empty_queue_that_reports_full_is_tolerated(tmp_path):
+    httpd, service = _quiet_server(tmp_path)
+
+    class Weird(queue.Queue):
+        def put_nowait(self, item):
+            raise queue.Full
+
+        def get_nowait(self):
+            raise queue.Empty
+
+    try:
+        httpd._subscribers.add(Weird())
+        httpd.broadcast({"event": "COMPLETED"})
+        httpd.broadcast({"event": "PROGRESS"})
+    finally:
+        _close(httpd, service)
+
+
+def test_a_queue_that_stays_full_after_making_room_is_tolerated(tmp_path):
+    httpd, service = _quiet_server(tmp_path)
+
+    class Stubborn(queue.Queue):
+        def put_nowait(self, item):
+            raise queue.Full
+
+        def get_nowait(self):
+            return {}
+
+    try:
+        httpd._subscribers.add(Stubborn())
+        httpd.broadcast({"event": "COMPLETED"})
+    finally:
+        _close(httpd, service)
+
+
+def test_serve_refuses_a_public_host_without_a_token():
+    assert server_module.serve("0.0.0.0", 0) == 2
+
+
+def test_serve_generates_a_token_and_cleans_up(monkeypatch, capsys):
+    stopped = []
+    closed = []
+
+    class FakeService:
+        def __init__(self, **_kwargs):
+            pass
+
+        def set_log_callback(self, _callback):
+            pass
+
+        def restore_queue(self):
+            return 0
+
+        def start(self):
+            pass
+
+        def stop(self):
+            stopped.append(True)
+
+    class FakeHTTPD:
+        server_address = ("127.0.0.1", 1234)
+
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+        def shutdown(self):
+            closed.append("shutdown")
+
+        def server_close(self):
+            closed.append("close")
+
+    monkeypatch.setattr(server_module, "DownloadService", FakeService)
+    monkeypatch.setattr(server_module, "make_server", lambda *a, **k: FakeHTTPD())
+    monkeypatch.setattr("youmudow.bootstrap.open_library_store", lambda **_k: None)
+    config = Mock()
+    config.get.return_value = 2
+    config.output_path = "/tmp"
+
+    code = server_module.serve(token=None, port=0, config=config)
+
+    assert code == 0
+    assert "Server token: " in capsys.readouterr().out
+    assert stopped == [True]
+    assert closed == ["shutdown", "close"]
+
+
+def test_a_request_without_a_token_when_the_server_has_none_is_allowed(tmp_path):
+    httpd, service = _quiet_server(tmp_path)
+    try:
+        httpd.token = None
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        status, _payload = call(base, "GET", "/api/health", token=None)
+        assert status == 200
+    finally:
+        _close(httpd, service)
+
+
+def test_enqueue_accepts_the_format_and_quality(server):
+    base, *_rest = server
+    status, payload = call(
+        base,
+        "POST",
+        "/api/downloads",
+        {"url": "https://x.test/a", "format": "mp3", "quality": "720p"},
+    )
+    assert status == 202
+    assert payload["queued"] >= 1
+
+
+def test_settings_patch_rejects_a_body_that_is_not_json(server):
+    base, *_rest = server
+    status, _payload = call(base, "PATCH", "/api/settings", body=b"not json at all")
+    assert status == 400
+
+
+def test_settings_patch_rejects_a_null_byte_in_a_path(server):
+    base, *_rest = server
+    status, _payload = call(base, "PATCH", "/api/settings", {"output_path": "/tmp/a\x00b"})
+    assert status == 400
+
+
+def test_settings_patch_accepts_an_absolute_path(server, tmp_path):
+    base, _service, _store, config, _folder = server
+    target = tmp_path / "music"
+    status, _payload = call(base, "PATCH", "/api/settings", {"output_path": str(target)})
+    assert status == 200
+    assert config.get("output_path") == str(target)
+
+
+def test_duplicates_without_a_configuration_skips_the_deletion_root(server):
+    base, _service, store, _config, folder = server
+    inside = folder / "dup.mp3"
+    inside.write_bytes(b"x")
+    store.add_history(
+        HistoryEntry(
+            title="t",
+            url="https://x.test/dup",
+            uploader="",
+            file_format="mp3",
+            output_path=str(inside),
+            downloaded_at="2026-01-01T00:00:00",
+            file_size_bytes=1,
+            duration=5,
+        )
+    )
+    status, _payload = call(base, "POST", "/api/library/duplicates", {"delete": True})
+    assert status == 200
+
+
+def test_duplicates_skip_a_file_that_cannot_be_deleted(server, tmp_path):
+    base, _service, store, config, folder = server
+    target = folder / "blocked.mp3"
+    target.mkdir()
+    older = HistoryEntry(
+        title="old",
+        url="https://x.test/blocked",
+        uploader="",
+        file_format="mp3",
+        output_path=str(target),
+        downloaded_at="2026-01-01T00:00:00",
+        file_size_bytes=1,
+        duration=5,
+    )
+    newer = HistoryEntry(
+        title="new",
+        url="https://x.test/blocked2",
+        uploader="",
+        file_format="mp3",
+        output_path=str(folder / "other.mp3"),
+        downloaded_at="2026-02-01T00:00:00",
+        file_size_bytes=1,
+        duration=5,
+    )
+    store.add_history(older)
+    store.add_history(newer)
+    config.set("output_path", str(folder))
+
+    status, payload = call(base, "POST", "/api/library/duplicates", {"delete": True})
+
+    assert status == 200
+    assert payload["deleted"] == 0
+
+
+def test_a_refused_connection_that_cannot_close_is_tolerated():
+    httpd = Mock()
+    httpd._connections.acquire.return_value = False
+    socket = Mock()
+    socket.close.side_effect = OSError("gone")
+
+    server_module.DownloadHTTPServer.process_request(httpd, socket, ("1.2.3.4", 5))
+
+    socket.close.assert_called_once()
+
+
+def test_a_raising_process_request_releases_the_slot(tmp_path, monkeypatch):
+    httpd, service = _quiet_server(tmp_path)
+    try:
+        monkeypatch.setattr(
+            server_module.ThreadingHTTPServer,
+            "process_request",
+            Mock(side_effect=RuntimeError("boom")),
+        )
+        with pytest.raises(RuntimeError):
+            httpd.process_request(Mock(), ("1.2.3.4", 5))
+        assert httpd._connections._value == server_module.MAX_CONNECTIONS
+    finally:
+        _close(httpd, service)
+
+
+def test_the_event_stream_skips_replayed_events_and_survives_a_broken_pipe():
+    class FakeServer:
+        stopping = threading.Event()
+
+        def subscribe(self):
+            events = queue.Queue()
+            events.put_nowait({"event": "PROGRESS", "seq": 1})
+            events.put_nowait({"event": "PROGRESS", "seq": 2})
+            return events
+
+        def replay_since(self, _last):
+            return [{"event": "COMPLETED", "seq": 1}], 1
+
+        def unsubscribe(self, _subscriber):
+            pass
+
+    handler = object.__new__(server_module._Handler)
+    handler.server = FakeServer()
+    handler.headers = {}
+    handler.send_response = Mock()
+    handler.send_header = Mock()
+    handler.end_headers = Mock()
+    handler.wfile = Mock()
+    handler.wfile.write.side_effect = [None, None, None, BrokenPipeError("gone")]
+
+    server_module._Handler._stream_events(handler)
+
+
+def test_serve_closes_the_store_and_logs_the_restored_queue(monkeypatch, caplog):
+    import logging
+
+    store = Mock()
+
+    class FakeService:
+        def __init__(self, **_kwargs):
+            pass
+
+        def set_log_callback(self, _callback):
+            pass
+
+        def restore_queue(self):
+            return 2
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+    class FakeHTTPD:
+        server_address = ("127.0.0.1", 1234)
+
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+        def shutdown(self):
+            pass
+
+        def server_close(self):
+            pass
+
+    monkeypatch.setattr(server_module, "DownloadService", FakeService)
+    monkeypatch.setattr(server_module, "make_server", lambda *a, **k: FakeHTTPD())
+    monkeypatch.setattr("youmudow.bootstrap.open_library_store", lambda **_k: store)
+    config = Mock()
+    config.get.return_value = 2
+    config.output_path = "/tmp"
+
+    with caplog.at_level(logging.INFO, logger="youmudow.server"):
+        assert server_module.serve(port=0, token="t", config=config) == 0
+
+    store.close.assert_called_once()
+    assert "Restored 2 download(s)" in caplog.text
+
+
+def test_duplicate_cleanup_refuses_a_file_outside_the_output_folder(server, tmp_path):
+    base, _service, store, config, folder = server
+    inside = folder / "inside.mp3"
+    inside.write_bytes(b"x")
+    outside = tmp_path.parent / f"{tmp_path.name}-outside.mp3"
+    outside.write_bytes(b"x")
+    common = {
+        "uploader": "",
+        "file_format": "mp3",
+        "file_size_bytes": 1,
+        "duration": 5,
+    }
+    store.add_history(
+        HistoryEntry(
+            title="outside",
+            url="https://x.test/outside",
+            output_path=str(outside),
+            downloaded_at="2026-01-01T00:00:00",
+            **common,
+        )
+    )
+    store.add_history(
+        HistoryEntry(
+            title="inside",
+            url="https://x.test/inside",
+            output_path=str(inside),
+            downloaded_at="2026-02-01T00:00:00",
+            **common,
+        )
+    )
+    config.set("output_path", str(folder))
+
+    status, payload = call(base, "POST", "/api/library/duplicates", {"delete": True})
+
+    assert status == 200
+    assert payload["deleted"] == 0
+    assert outside.exists()
+
+
+def test_an_event_without_a_sequence_is_still_written():
+    class FakeServer:
+        stopping = threading.Event()
+
+        def subscribe(self):
+            events = queue.Queue()
+            events.put_nowait({"event": "PROGRESS"})
+            return events
+
+        def replay_since(self, _last):
+            return [], 0
+
+        def unsubscribe(self, _subscriber):
+            pass
+
+    handler = object.__new__(server_module._Handler)
+    handler.server = FakeServer()
+    handler.headers = {}
+    handler.send_response = Mock()
+    handler.send_header = Mock()
+    handler.end_headers = Mock()
+    handler.wfile = Mock()
+    handler.wfile.write.side_effect = [None, None, None, BrokenPipeError("gone")]
+
+    server_module._Handler._stream_events(handler)
+
+    assert any("PROGRESS" in str(call) for call in handler.wfile.write.call_args_list)
+
+
+def test_duplicates_without_a_server_configuration_have_no_deletion_root(tmp_path):
+    service = DownloadService(adapter=FakeAdapter(), default_output_path=tmp_path)
+    store = LibraryStore(tmp_path / "library.db")
+    httpd = make_server("127.0.0.1", 0, service, token="secret", store=store)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        target = tmp_path / "dup.mp3"
+        target.write_bytes(b"x")
+        common = {"uploader": "", "file_format": "mp3", "file_size_bytes": 1, "duration": 5}
+        store.add_history(
+            HistoryEntry(
+                title="a",
+                url="https://x.test/a",
+                output_path=str(target),
+                downloaded_at="2026-01-01T00:00:00",
+                **common,
+            )
+        )
+        store.add_history(
+            HistoryEntry(
+                title="b",
+                url="https://x.test/b",
+                output_path=str(target),
+                downloaded_at="2026-02-01T00:00:00",
+                **common,
+            )
+        )
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        status, payload = call(base, "POST", "/api/library/duplicates", {"delete": True})
+        assert status == 200
+        assert payload["deleted"] == 0
+        assert target.exists()
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        service.stop()
+        store.close()
