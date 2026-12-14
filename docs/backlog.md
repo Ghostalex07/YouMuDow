@@ -1,5 +1,15 @@
 # YouMuDow — Backlog técnico
 
+## Cobertura de tests (2026-12-14)
+
+La suite cubre el 97 % de las sentencias. Las líneas que quedan son casi todas
+ramas defensivas de Tk (`after_cancel`/`configure` sobre widgets ya destruidos,
+guards `is not None` de la ventana) y `except` de cierre de procesos; cubrirlas
+requiere mocks tan profundos que el test deja de probar comportamiento. El plan
+para llegar al 100 % es marcarlas con `# pragma: no cover` y su motivo, medir
+solo sentencias (sin `--cov-branch`) y subir `fail_under` entonces.
+
+
 > Punto de partida: `main` @ `2edf772` (merge del PR #35, 2026-11-13).
 > Suite: 727 tests en verde. `ruff` + `mypy` (estricto también en `youmudow.ui.*`) + `pytest` verdes en CI.
 > Este documento recoge lo que **quedó pendiente** tras las revisiones de código de la

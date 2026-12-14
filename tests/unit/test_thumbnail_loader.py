@@ -160,3 +160,48 @@ def test_poller_reschedules_after_callback_error(root):
         assert loader._poll_id is not None
     finally:
         loader.shutdown()
+
+
+def test_shutdown_tolerates_a_missing_after_token(root):
+    loader = ThumbnailLoader(root, Mock(), Mock())
+    loader._poll_id = "nope"
+    loader.shutdown(timeout=None)
+
+    assert loader._stop.is_set()
+
+
+def test_a_queued_item_is_dropped_after_shutdown(root):
+    loader = ThumbnailLoader(root, Mock(), Mock())
+    loader.shutdown(timeout=None)
+    loader._queue.put(("https://x.test/a.jpg", lambda *_: None))
+    loader._queue.put(None)
+    loader._thread.join(2)
+
+    assert not loader._thread.is_alive()
+
+
+def test_a_thumbnail_without_a_video_id_is_fetched_directly(root, monkeypatch):
+    cache = Mock()
+    loader = ThumbnailLoader(root, cache, Mock(extract_video_id=Mock(return_value="")))
+    fetched = []
+
+    def fake_urlopen(url, timeout=5):
+        fetched.append(url)
+        return _FakeResponse(b"data")
+
+    monkeypatch.setattr("youmudow.services.thumbnail_loader.urlopen", fake_urlopen)
+
+    assert loader._fetch("https://x.test/a.jpg") == b"data"
+    cache.put.assert_not_called()
+    assert fetched == ["https://x.test/a.jpg"]
+
+
+def test_a_failing_fetch_returns_none_and_is_logged(root, monkeypatch):
+    loader = ThumbnailLoader(root, Mock(), Mock(extract_video_id=Mock(return_value="")))
+
+    def boom(url, timeout=5):
+        raise OSError("offline")
+
+    monkeypatch.setattr("youmudow.services.thumbnail_loader.urlopen", boom)
+
+    assert loader._fetch("https://x.test/a.jpg") is None

@@ -164,3 +164,30 @@ def test_the_debug_panel_is_added_and_removed():
 
 def test_the_debug_panel_is_ignored_before_the_layout_exists():
     WindowMenu(_menu_window()).update_debug_visibility()
+
+
+def test_downloading_an_update_opens_its_url(monkeypatch):
+    opened = []
+    monkeypatch.setattr("youmudow.ui.window_menu.webbrowser.open", opened.append)
+    window = _menu_window()
+    window._update_url = "https://github.com/x/y/releases/tag/v9"
+
+    WindowMenu(window).download_update()
+
+    assert opened == ["https://github.com/x/y/releases/tag/v9"]
+
+
+def test_the_startup_check_runs_when_enabled(monkeypatch):
+    window = _menu_window()
+    window._config = Mock()
+    window._config.get.return_value = True
+    background = Mock()
+    monkeypatch.setattr("youmudow.ui.window_menu.run_in_background", background)
+
+    WindowMenu(window).check_updates_on_start()
+
+    background.assert_called_once()
+    done = background.call_args.args[2]
+    done(None)
+    done(Mock(version="9.9", url="https://x.test"))
+    assert "9.9" in window._set_status.call_args.args[0]
