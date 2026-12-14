@@ -129,7 +129,8 @@ def test_an_unreadable_history_file_starts_empty(monkeypatch, caplog):
 
     monkeypatch.setattr(hs.Path, "read_text", explode)
 
-    service = HistoryService()
+    with caplog.at_level("WARNING", logger="youmudow.services.history_service"):
+        service = HistoryService()
 
     assert service.get_all() == []
     assert "Failed to load download history" in caplog.text

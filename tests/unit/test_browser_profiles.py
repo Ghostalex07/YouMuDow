@@ -91,9 +91,10 @@ class TestPlatformSpecificPaths:
         monkeypatch.setattr(browser_profiles.platform, "system", lambda: "Windows")
         paths = browser_profiles._get_browser_profile_paths()
 
-        assert paths["chrome"] == [
-            browser_profiles.os.path.join("%LOCALAPPDATA%", "Google", "Chrome", "User Data")
-        ]
+        # Windows expands %LOCALAPPDATA% while os.path.join runs; the shape is
+        # what matters here, not the literal variable.
+        parts = paths["chrome"][0].replace("\\", "/").split("/")
+        assert parts[-2:] == ["Chrome", "User Data"]
 
     def test_darwin_uses_application_support(self, monkeypatch):
         monkeypatch.setattr(browser_profiles.platform, "system", lambda: "Darwin")

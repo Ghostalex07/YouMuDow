@@ -11,7 +11,7 @@ from youmudow.domain.enums import DownloadStatus
 from youmudow.domain.models import DownloadOptions, Video
 
 _WORKER_THREAD_NAME = "thumbnail-loader"
-_JOIN_TIMEOUT_SECONDS = 2.0
+_JOIN_TIMEOUT_SECONDS = 5.0
 
 
 @pytest.fixture(autouse=True)

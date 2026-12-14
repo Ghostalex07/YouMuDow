@@ -166,6 +166,7 @@ def test_shutdown_tolerates_a_missing_after_token(root):
     loader = ThumbnailLoader(root, Mock(), Mock())
     loader._poll_id = "nope"
     loader.shutdown(timeout=None)
+    loader._thread.join(2.0)
 
     assert loader._stop.is_set()
 

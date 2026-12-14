@@ -1,5 +1,7 @@
 """The GUI refuses to run twice against the same profile."""
 
+import os
+
 import pytest
 
 from youmudow.app.instance_lock import InstanceBusy, InstanceLock
@@ -90,6 +92,7 @@ def test_releasing_an_unheld_lock_is_a_noop(tmp_path):
     InstanceLock(tmp_path / "youmudow.lock").release()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX branch needs fcntl")
 def test_a_failure_while_locking_closes_the_descriptor(tmp_path, monkeypatch):
     import fcntl
 
@@ -103,6 +106,7 @@ def test_a_failure_while_locking_closes_the_descriptor(tmp_path, monkeypatch):
     assert lock._fd is None
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX branch needs fcntl")
 def test_release_tolerates_an_unlock_error(tmp_path, monkeypatch):
     import fcntl
 

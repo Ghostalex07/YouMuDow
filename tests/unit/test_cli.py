@@ -1223,7 +1223,9 @@ class TestCliHelpers:
 
         cli._maybe_power_off(type("A", (), {"shutdown_when_done": True})(), 0)
 
-        assert started == [["systemctl", "poweroff"]]
+        from youmudow.domain.power import poweroff_command
+
+        assert started == [poweroff_command()]
         assert "Shutting down" in capsys.readouterr().out
 
     def test_a_failing_power_off_is_reported(self, monkeypatch, capsys):
@@ -1484,7 +1486,7 @@ def test_resolve_options_applies_a_preset_and_flags(monkeypatch):
     assert browser.cookies_file is None
 
     cookies = cli._resolve_options(_download_args("--cookies", "/tmp/c.txt"), AppConfig())
-    assert cookies.cookies_file == "/tmp/c.txt"
+    assert Path(cookies.cookies_file) == Path("/tmp/c.txt")
     assert cookies.cookies_from_browser is None
 
 

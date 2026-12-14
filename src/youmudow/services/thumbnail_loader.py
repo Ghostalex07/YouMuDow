@@ -53,7 +53,7 @@ class ThumbnailLoader:
         self._stop.set()
         try:
             self._root.after_cancel(self._poll_id)
-        except (AttributeError, ValueError):
+        except (AttributeError, TypeError, ValueError, tk.TclError):
             pass
         self._queue.put(None)
         if timeout is not None:

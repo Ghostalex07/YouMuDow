@@ -1,5 +1,6 @@
 """Tests for the yt-dlp updater service."""
 
+import time
 from unittest.mock import Mock, patch
 
 
@@ -180,4 +181,7 @@ def test_a_failing_self_update_reports_the_error(monkeypatch):
 
     updater.update_ytdlp(lambda message: None, errors.append)
 
+    deadline = time.monotonic() + 3.0
+    while not errors and time.monotonic() < deadline:
+        time.sleep(0.01)
     assert errors and "no pip" in errors[0]

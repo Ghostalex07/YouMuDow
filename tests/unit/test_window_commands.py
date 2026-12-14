@@ -91,7 +91,7 @@ def test_opening_the_folder_reports_the_path_when_it_fails():
     window._controller.get_output_path.return_value = Path("/tmp/out")
     with patch("youmudow.ui.window_commands.open_output_folder", return_value=False):
         WindowCommandsMixin._on_open_folder(window)
-    assert "/tmp/out" in window._set_status.call_args.args[0]
+    assert str(Path("/tmp/out")) in window._set_status.call_args.args[0]
 
 
 def test_opening_the_folder_stays_quiet_when_it_works():

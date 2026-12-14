@@ -46,20 +46,24 @@ def test_a_file_that_cannot_be_stat_ed_is_skipped(tmp_path):
     assert media_files(tmp_path) == []
 
 
-def test_a_file_that_vanishes_before_the_stat_is_skipped(tmp_path, monkeypatch):
-    """A file removed between listing and stat must not break the scan."""
+def test_a_file_that_vanishes_between_the_check_and_the_stat_is_skipped(tmp_path, monkeypatch):
+    """``is_file()`` may pass and the file be gone by the time its size is read."""
     (tmp_path / "gone.mp3").write_bytes(b"x")
     (tmp_path / "kept.mp3").write_bytes(b"y")
     real_stat = Path.stat
+    seen = {"gone.mp3": 0}
 
     def flaky_stat(self, *args, **kwargs):
-        if self.name == "gone.mp3":
-            raise FileNotFoundError(2, "No such file or directory", str(self))
+        if self.name in seen:
+            seen[self.name] += 1
+            if seen[self.name] > 1:  # the first call is the is_file() check
+                raise FileNotFoundError(2, "No such file or directory", str(self))
         return real_stat(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "stat", flaky_stat)
 
     assert [item.path.name for item in media_files(tmp_path)] == ["kept.mp3"]
+    assert seen["gone.mp3"] == 2
 
 
 def test_files_are_returned_newest_first(tmp_path):

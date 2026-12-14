@@ -1,8 +1,11 @@
 """Tests for the subprocess helper that owns captured yt-dlp runs."""
 
+import os
 import sys
 import threading
 import time
+
+import pytest
 
 from youmudow.adapters.ytdlp_process import (
     CANCELLED_RETURNCODE,
@@ -121,8 +124,6 @@ def test_run_process_forgets_the_download_when_it_finishes(tmp_path):
 
 def test_a_tracked_process_is_forgotten_when_the_body_raises():
     import subprocess
-
-    import pytest
 
     from youmudow.adapters import ytdlp_process as process_module
     from youmudow.adapters.ytdlp_process import _tracked
@@ -393,6 +394,7 @@ def test_terminate_all_skips_finished_processes_and_warns(monkeypatch, caplog):
     assert "did not exit" in caplog.text
 
 
+@pytest.mark.skipif(not hasattr(os, "getpgid"), reason="POSIX only")
 def test_signalling_falls_back_when_the_group_is_gone(monkeypatch):
     import signal
     from unittest.mock import Mock
@@ -412,6 +414,7 @@ def test_signalling_falls_back_when_the_group_is_gone(monkeypatch):
     process.terminate.assert_called_once()
 
 
+@pytest.mark.skipif(not hasattr(os, "getpgid"), reason="POSIX only")
 def test_killing_falls_back_to_the_process_when_the_group_is_gone(monkeypatch):
     from unittest.mock import Mock
 
