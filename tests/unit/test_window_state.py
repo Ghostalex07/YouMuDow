@@ -72,3 +72,12 @@ def test_debug_mode_change_updates_the_var_and_visibility():
     assert w._debug_mode is True
     w._debug_var.set.assert_called_once_with(True)
     w._update_debug_visibility.assert_called_once_with()
+
+
+def test_a_searching_snapshot_flags_the_search_and_reports_it():
+    w = _window()
+
+    WindowState(w).apply(_snap(state=AppState.SEARCHING))
+
+    assert w._is_searching is True
+    w._set_status.assert_called_once_with("Searching...")

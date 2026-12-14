@@ -1937,3 +1937,101 @@ class TestListFormats:
         assert cli.main(["download", "https://x.test/a", "--list-formats", "--json"]) == 0
         payload = json.loads(capsys.readouterr().out)
         assert payload[0]["format_id"] == "140"
+
+
+class TestCliRemainingPaths:
+    def test_list_formats_rejects_a_bad_url(self, capsys):
+        assert cli.main(["download", "--list-formats", "not-a-url"]) == 2
+        assert "Invalid URL" in capsys.readouterr().err
+
+    def test_list_formats_says_so_when_there_is_nothing(self, capsys, monkeypatch):
+        monkeypatch.setattr(cli.SearchService, "get_formats", lambda self, url: [])
+        assert cli.main(["download", "--list-formats", "https://x.test/a"]) == 1
+        assert "No formats found" in capsys.readouterr().err
+
+    def test_history_rm_without_urls_is_a_usage_error(self, tmp_path, monkeypatch, capsys):
+        from youmudow import paths
+
+        monkeypatch.setattr(paths, "database_file", lambda: tmp_path / "queue.db")
+        assert cli.main(["history", "rm"]) == 2
+        assert "needs at least one URL" in capsys.readouterr().err
+
+    def test_history_rm_reports_json(self, tmp_path, monkeypatch, capsys):
+        from youmudow import paths
+        from youmudow.domain.models import HistoryEntry
+        from youmudow.services.library_store import LibraryStore
+
+        db = tmp_path / "queue.db"
+        monkeypatch.setattr(paths, "database_file", lambda: db)
+        store = LibraryStore(db)
+        try:
+            store.add_history(
+                HistoryEntry(
+                    title="x",
+                    url="https://x.test/a",
+                    uploader="",
+                    file_format="mp3",
+                    output_path="",
+                    downloaded_at="2026-12-14",
+                )
+            )
+        finally:
+            store.close()
+
+        assert cli.main(["history", "rm", "https://x.test/a", "--json"]) == 0
+        assert '"removed": 1' in capsys.readouterr().out
+
+    def test_settings_unset_and_reset_can_print_json(self, tmp_path, monkeypatch, capsys):
+        from youmudow.app import config as config_module
+
+        monkeypatch.setattr(config_module, "CONFIG_FILE", tmp_path / "config.json")
+        assert cli.main(["settings", "unset", "max_retries", "--json"]) == 0
+        assert "max_retries" in capsys.readouterr().out
+        assert cli.main(["settings", "reset", "--json"]) == 0
+        assert "output_path" in capsys.readouterr().out
+
+    def test_queue_export_skips_corrupt_rows(self, tmp_path, monkeypatch, capsys):
+        from youmudow import paths
+        from youmudow.services.library_store import LibraryStore
+
+        db = tmp_path / "queue.db"
+        monkeypatch.setattr(paths, "database_file", lambda: db)
+        store = LibraryStore(db)
+        try:
+            # Seed through SQL: replace_queue validates, and the point here is a
+            # queue that already contains rows it would choke on.
+            store._conn.executemany(
+                "INSERT INTO queue (url, position, payload) VALUES (?, ?, ?)",
+                [
+                    ("", 0, "not json"),
+                    ("", 1, '["a list"]'),
+                    ("https://x.test/a", 2, '{"url": "https://x.test/a"}'),
+                ],
+            )
+            store._conn.commit()
+        finally:
+            store.close()
+
+        assert cli.main(["queue", "export", "--json"]) == 0
+        out = capsys.readouterr().out
+        assert "https://x.test/a" in out
+        assert "a list" not in out
+
+    def test_queue_rm_ignores_a_corrupt_row(self, tmp_path, monkeypatch, capsys):
+        from youmudow import paths
+        from youmudow.services.library_store import LibraryStore
+
+        db = tmp_path / "queue.db"
+        monkeypatch.setattr(paths, "database_file", lambda: db)
+        store = LibraryStore(db)
+        try:
+            store._conn.executemany(
+                "INSERT INTO queue (url, position, payload) VALUES (?, ?, ?)",
+                [("", 0, "not json"), ("https://x.test/a", 1, '{"url": "https://x.test/a"}')],
+            )
+            store._conn.commit()
+        finally:
+            store.close()
+
+        assert cli.main(["queue", "rm", "https://x.test/a"]) == 0
+        assert "Removed 1" in capsys.readouterr().out

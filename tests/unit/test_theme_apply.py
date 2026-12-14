@@ -8,6 +8,7 @@ import os
 import tkinter as tk
 from tkinter import ttk
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -266,3 +267,17 @@ def test_a_rule_that_tcl_rejects_is_tolerated(monkeypatch):
         theme_apply.apply_theme_colors(tk.Frame(root), object())
     finally:
         root.destroy()
+
+
+class TestUnconfiguredStyleManager:
+    def test_styling_is_skipped_until_colors_are_configured(self, root):
+        manager = StyleManager(root)
+        manager._style = Mock()
+
+        manager._apply_base_styles()
+        manager._apply_widget_styles()
+        manager._apply_custom_widgets()
+
+        manager._style.configure.assert_not_called()
+        manager._style.map.assert_not_called()
+        manager._style.theme_use.assert_not_called()

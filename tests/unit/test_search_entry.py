@@ -105,6 +105,15 @@ class TestSearchEntryHistory:
         e.clear()
         assert not e.history_is_open()
 
+    def test_focus_out_closes_the_history_dropdown(self, root):
+        e = SearchEntry(root, history=["url1"])
+        e.open_history()
+        assert e.history_is_open()
+
+        e._on_history_focus_out(None)
+
+        assert not e.history_is_open()
+
 
 class TestSearchEntryKeyboard:
     def test_down_opens_then_moves_the_selection(self, root):

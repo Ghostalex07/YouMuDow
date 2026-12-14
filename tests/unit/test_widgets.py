@@ -416,6 +416,18 @@ def test_a_playlist_without_a_choice_is_not_enqueued(detail_panel, state_window)
     detail_panel.enqueue_selected()
 
 
+def test_enqueue_selected_without_a_selection_does_nothing(detail_panel, state_window):
+    state_window._results_cards.get_selected_videos.return_value = []
+    state_window._results_cards.is_playlist = False
+    state_window._results_cards.playlist_videos = []
+    state_window._selected_video = None
+
+    detail_panel.enqueue_selected()
+
+    state_window._controller.enqueue.assert_not_called()
+    state_window._controller.enqueue_multiple.assert_not_called()
+
+
 def test_loading_a_thumbnail_requests_it(detail_panel):
     from youmudow.domain.models import Video
 

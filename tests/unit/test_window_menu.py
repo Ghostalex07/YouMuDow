@@ -191,3 +191,31 @@ def test_the_startup_check_runs_when_enabled(monkeypatch):
     done(None)
     done(Mock(version="9.9", url="https://x.test"))
     assert "9.9" in window._set_status.call_args.args[0]
+
+
+def test_setting_a_language_saves_it_and_asks_for_a_restart():
+    config = Mock()
+    window = _menu_window(_config=config)
+
+    WindowMenu(window).set_language("es")
+
+    config.set.assert_called_once_with("language", "es")
+    config.save.assert_called_once_with()
+    assert "Restart" in window._set_status.call_args.args[0]
+
+
+def test_the_startup_check_worker_queries_the_release_feed(monkeypatch):
+    window = _menu_window(_config=Mock())
+    window._config.get.return_value = True
+    background = Mock()
+    monkeypatch.setattr("youmudow.ui.window_menu.run_in_background", background)
+    info = Mock(version="3.1", url="https://x.test/rel")
+    monkeypatch.setattr("youmudow.ui.window_menu.check_for_update", lambda _version: info)
+
+    WindowMenu(window).check_updates_on_start()
+
+    worker, done = background.call_args.args[1], background.call_args.args[2]
+    assert worker() is info
+    done(info)
+    assert window._update_url == "https://x.test/rel"
+    assert "3.1" in window._set_status.call_args.args[0]

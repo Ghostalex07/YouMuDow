@@ -781,3 +781,436 @@ def test_toggling_debug_mode_follows_the_variable(main_window):
 
     controller.set_debug_mode.assert_called_once_with(True)
     window._update_debug_visibility.assert_called_once()
+
+
+# --- remaining window wiring ----------------------------------------------
+
+
+def _fresh_window(config=None):
+    """Build a MainWindow with a mock controller and an optional config."""
+    from youmudow.ui.window import MainWindow
+
+    if config is None:
+        config = Mock()
+        config.get.side_effect = lambda key, default=None: default
+        config.get_search_history.return_value = []
+        config.window_geometry = ""
+    return MainWindow(controller=Mock(state=Mock()), config=config)
+
+
+def test_high_contrast_is_restored_from_the_saved_config():
+    config = Mock()
+    config.get.side_effect = lambda key, default=None: True if key == "high_contrast" else default
+    config.get_search_history.return_value = []
+    config.window_geometry = ""
+    window = _fresh_window(config)
+    try:
+        assert window._theme_manager.high_contrast is True
+    finally:
+        window._theme_manager.set_high_contrast(False)
+        window._theme_manager.set_theme("dark")
+        window.destroy()
+
+
+def test_the_notebook_property_reports_a_missing_notebook(main_window):
+    window, _ = main_window
+    window._notebook_widget = None
+
+    with pytest.raises(RuntimeError, match="notebook is not built yet"):
+        _ = window._notebook
+
+
+def test_a_search_completion_without_a_results_list_is_ignored(main_window):
+    window, _ = main_window
+    window._results_cards_impl = None
+    before = window._status_bar.status
+
+    window._on_search_complete([Video(title="x", url="https://x.test/x")])
+
+    assert window._is_searching is False
+    assert window._status_bar.status == before
+
+
+def test_a_failing_search_handler_is_reported(main_window):
+    window, _ = main_window
+    cards = Mock()
+    cards.update_results.side_effect = RuntimeError("boom")
+    window._results_cards_impl = cards
+
+    window._on_search_complete([Video(title="x", url="https://x.test/x")])
+
+    assert "Error" in window._status_bar.status
+    assert "boom" in window._status_bar.status
+
+
+def test_format_lookups_survive_a_stale_after_id(main_window, monkeypatch):
+    import tkinter as tk
+
+    window, _ = main_window
+    window._formats_after_id = "after#1"
+    monkeypatch.setattr(window._tk_root, "after_cancel", Mock(side_effect=tk.TclError("gone")))
+
+    window._schedule_formats(Video(title="v", url="https://x.test/v"))
+
+    assert window._formats_after_id not in (None, "after#1")
+
+
+def test_a_shutdown_is_not_scheduled_when_the_queue_is_not_armed(main_window):
+    window, controller = main_window
+    controller.should_auto_shutdown.return_value = False
+
+    window._check_auto_shutdown()
+
+    assert window._shutdown_after_id is None
+
+
+def test_cancelling_an_armed_shutdown_survives_a_stale_timer(main_window, monkeypatch):
+    import tkinter as tk
+
+    window, controller = main_window
+    window._shutdown_after_id = "after#9"
+    monkeypatch.setattr(window._tk_root, "after_cancel", Mock(side_effect=tk.TclError("gone")))
+
+    window._cancel_shutdown("Auto-shutdown cancelled")
+
+    assert window._shutdown_after_id is None
+    controller.disarm_shutdown.assert_called_once_with()
+    assert window._status_bar.status == "Auto-shutdown cancelled"
+
+
+def test_result_selection_without_a_results_list_is_a_noop(main_window):
+    window, _ = main_window
+    video = Video(title="keep", url="https://x.test/k")
+    window._selected_video = video
+    window._results_cards_impl = None
+
+    window._on_result_select()
+
+    assert window._selected_video is video
+
+
+def test_clearing_the_result_selection_resets_the_selected_video(main_window):
+    window, _ = main_window
+    cards = Mock()
+    cards.get_selected_videos.return_value = []
+    window._results_cards_impl = cards
+    window._selected_video = Video(title="old", url="https://x.test/o")
+
+    window._on_result_select()
+
+    assert window._selected_video is None
+
+
+def test_closing_the_guide_tab_when_none_is_open_does_nothing(main_window):
+    window, _ = main_window
+    tabs = len(window._notebook.tabs())
+
+    window._close_guide_tab()
+
+    assert len(window._notebook.tabs()) == tabs
+    assert window._guide_tab is None
+
+
+def test_closing_a_guide_tab_that_was_already_forgotten_still_cleans_up(main_window):
+    window, _ = main_window
+    window._open_guide_tab()
+    tab = window._guide_tab
+    window._notebook.forget(tab)
+
+    window._close_guide_tab()
+
+    assert window._guide_tab is None
+    assert window._guide_panel is None
+    assert not tab.winfo_exists()
+
+
+def test_url_input_is_handed_to_the_search_flow(main_window):
+    window, _ = main_window
+    search = Mock()
+    window._search = search
+
+    window._handle_url_input("https://x.test/v")
+
+    search.handle_url.assert_called_once_with("https://x.test/v")
+
+
+def test_cancelling_downloads_stops_the_controller_and_reports(main_window):
+    window, controller = main_window
+    controller.stop_downloads.reset_mock()
+
+    window._on_cancel_download()
+
+    controller.stop_downloads.assert_called_once_with()
+    assert window._status_bar.status == "Downloads stopped"
+
+
+def test_an_unknown_tab_shortcut_keeps_the_current_tab(main_window):
+    window, _ = main_window
+    window._notebook.select(0)
+
+    window._select_tab("9")
+
+    assert window._notebook.index(window._notebook.select()) == 0
+
+
+def test_playlist_input_is_ignored_while_closing(main_window):
+    window, _ = main_window
+    search = Mock()
+    window._search = search
+    window._closing = True
+
+    window._handle_playlist_input("https://x.test/list")
+
+    search.handle_playlist.assert_not_called()
+
+
+def test_a_download_that_fits_the_disk_is_not_blocked(main_window, monkeypatch):
+    window, controller = main_window
+    detail = Mock()
+    detail.estimated_bytes.return_value = 10**6
+    controller.get_output_path.return_value = "/tmp"
+    monkeypatch.setattr("youmudow.ui.window.has_room_for", lambda *_: True)
+
+    assert window._blocked_by_disk_space(detail) is False
+    assert "Not enough disk space" not in window._status_bar.status
+
+
+def test_download_now_does_nothing_while_closing(main_window):
+    window, controller = main_window
+    controller.reset_mock()
+    window._closing = True
+
+    window._on_download_now()
+
+    controller.enqueue.assert_not_called()
+    controller.enqueue_multiple.assert_not_called()
+
+
+def test_download_now_needs_the_results_and_detail_widgets(main_window):
+    window, controller = main_window
+    controller.reset_mock()
+    window._detail_panel_widget = None
+
+    window._on_download_now()
+
+    controller.enqueue.assert_not_called()
+
+
+def test_download_now_does_nothing_without_valid_options(main_window):
+    window, controller = main_window
+    controller.reset_mock()
+    cards = Mock()
+    cards.get_selected_videos.return_value = [Video(title="v", url="https://x.test/v")]
+    detail = Mock()
+    detail.estimated_bytes.return_value = 0
+    detail.get_current_options.return_value = None
+    window._results_cards_impl = cards
+    window._detail_panel_widget = detail
+
+    window._on_download_now()
+
+    controller.enqueue_multiple.assert_not_called()
+    controller.start_downloads.assert_not_called()
+
+
+def test_download_now_queues_every_selected_video_with_shared_options(main_window):
+    from youmudow.domain.models import DownloadOptions
+
+    window, controller = main_window
+    videos = [
+        Video(title="a", url="https://x.test/a"),
+        Video(title="b", url="https://x.test/b"),
+    ]
+    options = DownloadOptions(file_format="m4a")
+    cards = Mock()
+    cards.get_selected_videos.return_value = videos
+    detail = Mock()
+    detail.estimated_bytes.return_value = 0
+    detail.get_current_options.return_value = options
+    window._results_cards_impl = cards
+    window._detail_panel_widget = detail
+
+    window._on_download_now()
+
+    controller.enqueue_multiple.assert_called_once_with(videos)
+    controller.start_downloads.assert_called_once_with()
+    assert window._status_bar.status == "Downloading 2 videos..."
+    assert [video.options.file_format for video in videos] == ["m4a", "m4a"]
+    assert all(video.options is not options for video in videos)
+
+
+def test_a_single_selected_download_that_does_not_fit_is_blocked(main_window, monkeypatch):
+    window, controller = main_window
+    controller.reset_mock()
+    cards = Mock()
+    cards.get_selected_videos.return_value = [Video(title="huge", url="https://x.test/h")]
+    detail = Mock()
+    detail.estimated_bytes.return_value = 10**12
+    window._results_cards_impl = cards
+    window._detail_panel_widget = detail
+    monkeypatch.setattr("youmudow.ui.window.has_room_for", lambda *_: False)
+    monkeypatch.setattr("youmudow.ui.window.free_bytes", lambda *_: 1024)
+
+    window._on_download_now()
+
+    controller.enqueue_multiple.assert_not_called()
+    detail.get_current_options.assert_not_called()
+    assert "Not enough disk space" in window._status_bar.status
+
+
+def test_download_now_ignores_a_playlist_without_a_selection(main_window):
+    window, controller = main_window
+    controller.reset_mock()
+    cards = Mock()
+    cards.get_selected_videos.return_value = []
+    cards.is_playlist = True
+    cards.playlist_videos = [Video(title="p", url="https://x.test/p")]
+    window._results_cards_impl = cards
+
+    window._on_download_now()
+
+    controller.enqueue.assert_not_called()
+    controller.enqueue_multiple.assert_not_called()
+
+
+def test_download_now_without_a_selected_video_does_nothing(main_window):
+    window, controller = main_window
+    controller.reset_mock()
+    cards = Mock()
+    cards.get_selected_videos.return_value = []
+    cards.is_playlist = False
+    cards.playlist_videos = []
+    window._results_cards_impl = cards
+    window._selected_video = None
+
+    window._on_download_now()
+
+    controller.enqueue.assert_not_called()
+    controller.start_downloads.assert_not_called()
+
+
+def test_a_single_download_that_does_not_fit_is_blocked(main_window, monkeypatch):
+    window, controller = main_window
+    controller.reset_mock()
+    cards = Mock()
+    cards.get_selected_videos.return_value = []
+    cards.is_playlist = False
+    cards.playlist_videos = []
+    detail = Mock()
+    detail.estimated_bytes.return_value = 10**12
+    window._results_cards_impl = cards
+    window._detail_panel_widget = detail
+    window._selected_video = Video(title="huge", url="https://x.test/h")
+    monkeypatch.setattr("youmudow.ui.window.has_room_for", lambda *_: False)
+    monkeypatch.setattr("youmudow.ui.window.free_bytes", lambda *_: 1024)
+
+    window._on_download_now()
+
+    controller.enqueue.assert_not_called()
+    assert "Not enough disk space" in window._status_bar.status
+
+
+def test_toggling_the_theme_updates_the_log_terminal(main_window):
+    window, _ = main_window
+    window._apply_theme_colors = Mock()
+    terminal = Mock()
+    window._log_terminal = terminal
+    window._config = Mock()
+    window._theme_manager.set_theme("dark")
+
+    window._on_toggle_theme()
+
+    window._theme_manager.set_theme("dark")
+    terminal.set_dark_mode.assert_called_once_with(False)
+    window._config.set.assert_called_once_with("theme", "light")
+
+
+def test_settings_and_tray_helpers_delegate_to_the_lifecycle(main_window):
+    window, _ = main_window
+    lifecycle = Mock()
+    lifecycle.should_use_tray.return_value = True
+    window._lifecycle = lifecycle
+
+    window._save_settings()
+    window._show_from_tray()
+
+    assert window._should_use_tray() is True
+    lifecycle.save_settings.assert_called_once_with()
+    lifecycle.show_from_tray.assert_called_once_with()
+
+
+def test_apply_config_without_a_detail_panel_skips_the_settings(main_window, monkeypatch):
+    window, _ = main_window
+    applied = Mock()
+    monkeypatch.setattr("youmudow.ui.window.apply_settings", applied)
+    window._detail_panel_widget = None
+
+    window._apply_config()
+
+    applied.assert_not_called()
+
+
+def test_running_the_window_installs_the_close_handler_and_enters_mainloop(
+    main_window, monkeypatch
+):
+    window, _ = main_window
+    protocol = Mock()
+    mainloop = Mock()
+    monkeypatch.setattr(window._tk_root, "protocol", protocol)
+    monkeypatch.setattr(window._tk_root, "mainloop", mainloop)
+
+    window.run()
+
+    protocol.assert_called_once_with("WM_DELETE_WINDOW", window._on_close)
+    mainloop.assert_called_once_with()
+
+
+# --- layout construction --------------------------------------------------
+
+
+def test_building_the_main_content_without_a_paned_window_stops_early(main_window):
+    window, _ = main_window
+    sentinel = object()
+    window._paned_window = None
+    window._main_content_frame_impl = sentinel
+
+    window._create_main_content()
+
+    assert window._main_content_frame is sentinel
+
+
+def test_saved_searches_are_restored_in_the_search_box():
+    config = Mock()
+    config.get.side_effect = lambda key, default=None: default
+    config.get_search_history.return_value = ["cats", "dogs"]
+    config.window_geometry = ""
+    window = _fresh_window(config)
+    try:
+        assert window._search_bar.search_entry._history == ["cats", "dogs"]
+    finally:
+        window.destroy()
+
+
+def test_theme_repaint_survives_a_dead_progress_bar(main_window):
+    import tkinter as tk
+
+    window, _ = main_window
+    bar = Mock()
+    bar.set_progress_color.side_effect = tk.TclError("gone")
+    window._status_bar_impl = bar
+
+    window._apply_theme_colors()
+
+    colors = window._theme_manager.colors
+    assert window._root.cget("bg").lower() == colors.BACKGROUND.lower()
+
+
+def test_the_closing_overlay_tolerates_a_destroyed_root(main_window, monkeypatch):
+    import tkinter as tk
+
+    window, _ = main_window
+    monkeypatch.setattr("youmudow.ui.window_layout.tk.Frame", Mock(side_effect=tk.TclError("gone")))
+
+    window.show_closing_overlay()
+
+    assert window._closing_overlay is None

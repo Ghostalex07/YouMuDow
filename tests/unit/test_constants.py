@@ -52,3 +52,41 @@ def test_the_hover_effect_recolours_background_and_foreground():
     finally:
         tk.Misc.bind = original
         root.destroy()
+
+
+def _load_constants_for(system: str, monkeypatch) -> object:
+    """Execute the constants module as if it ran on ``system``.
+
+    The module picks its fonts at import time, so the only way to see the other
+    platform branches is to execute a fresh copy of it with ``platform.system``
+    stubbed. Loading it under a private name keeps the live module untouched.
+    """
+    import importlib.util
+    import sys
+
+    from youmudow.ui.styles import constants
+
+    monkeypatch.setattr(constants.platform, "system", lambda: system)
+    name = f"_constants_probe_{system.lower()}"
+    spec = importlib.util.spec_from_file_location(name, constants.__file__)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.modules.pop(name, None)
+    return module
+
+
+def test_windows_system_picks_its_native_fonts(monkeypatch):
+    module = _load_constants_for("Windows", monkeypatch)
+
+    assert module._SANS == "Segoe UI"
+    assert module._MONO == "Cascadia Code"
+
+
+def test_macos_picks_its_native_fonts(monkeypatch):
+    module = _load_constants_for("Darwin", monkeypatch)
+
+    assert module._SANS == "SF Pro Text"
+    assert module._MONO == "Menlo"
