@@ -341,3 +341,16 @@ def test_a_foreign_configuration_yields_an_empty_dict():
     window = _window()
 
     assert WindowLifecycle(window).current_config() == {}
+
+
+def test_the_tray_pauses_and_resumes_the_queue():
+    window = _window()
+    window._controller.downloads_paused = False
+    lifecycle = WindowLifecycle(window)
+
+    lifecycle.toggle_pause()
+    window._controller.pause_downloads.assert_called_once_with()
+
+    window._controller.downloads_paused = True
+    lifecycle.toggle_pause()
+    window._controller.resume_downloads.assert_called_once_with()

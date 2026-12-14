@@ -11,6 +11,7 @@ import sys
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from youmudow import __version__
 from youmudow.adapters.ytdlp_process import shutdown_all
@@ -731,6 +732,30 @@ def _cmd_settings(args: argparse.Namespace, config: AppConfig) -> int:
             print("settings set needs a key and a value", file=sys.stderr)
             return 2
         assignments.append(f"{args.key}={args.value}")
+    elif command == "unset":
+        if not args.key:
+            print("settings unset needs a key", file=sys.stderr)
+            return 2
+        if args.key not in DEFAULT_SETTINGS:
+            print(f"unknown setting: {args.key}", file=sys.stderr)
+            return 1
+        defaults: dict[str, Any] = dict(DEFAULT_SETTINGS)
+        config.set(args.key, defaults[args.key])
+        config.save()
+        if args.as_json:
+            print(json.dumps(config.snapshot(), indent=2, default=str))
+        else:
+            print(f"{args.key} = {config.get(args.key)}")
+        return 0
+    elif command == "reset":
+        for key, value in DEFAULT_SETTINGS.items():
+            config.set(key, value)
+        config.save()
+        if args.as_json:
+            print(json.dumps(config.snapshot(), indent=2, default=str))
+        else:
+            print("All settings reset to their defaults.")
+        return 0
 
     changed = False
     for assignment in assignments:
@@ -796,6 +821,32 @@ def _queue_add(store: LibraryStore, args: argparse.Namespace) -> int:
     return 1 if queued == 0 and rejected else 0
 
 
+def _queue_remove(store: LibraryStore, args: argparse.Namespace) -> int:
+    payloads: list[str] = []
+    removed = 0
+    present: set[str] = set()
+    for payload in store.queue_payloads():
+        try:
+            url = str(json.loads(payload).get("url", ""))
+        except (ValueError, TypeError):
+            # Same policy as `queue add`: a corrupt row must not block the rewrite.
+            continue
+        if url in args.urls:
+            present.add(url)
+            removed += 1
+            continue
+        payloads.append(payload)
+    store.replace_queue(payloads)
+    missing = [url for url in args.urls if url not in present]
+    if getattr(args, "as_json", False):
+        print(json.dumps({"removed": removed, "missing": missing}))
+    else:
+        print(f"Removed {removed} URL(s) from the queue.")
+        for url in missing:
+            print(f"Not in the queue: {url}", file=sys.stderr)
+    return 0 if removed else 1
+
+
 def _cmd_queue(args: argparse.Namespace, config: AppConfig) -> int:
     from youmudow.services.queue_store import video_from_dict
 
@@ -806,6 +857,8 @@ def _cmd_queue(args: argparse.Namespace, config: AppConfig) -> int:
     try:
         if args.queue_command == "add":
             return _queue_add(store, args)
+        if args.queue_command == "rm":
+            return _queue_remove(store, args)
         if args.queue_command == "run":
             return _queue_run(store, args, config)
         if args.clear:

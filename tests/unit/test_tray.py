@@ -158,3 +158,24 @@ def test_stopping_a_secondary_icon_tolerates_a_dead_backend():
     icon.stop.side_effect = RuntimeError("dead")
 
     tray._stop_icon(icon)
+
+
+def test_the_tray_offers_pause_and_open_folder_when_available(monkeypatch):
+    _install_fake_pystray(monkeypatch)
+    calls = []
+    tray = TrayIcon(
+        lambda: calls.append("show"),
+        lambda: calls.append("quit"),
+        lambda: calls.append("start"),
+        on_toggle_pause=lambda: calls.append("pause"),
+        on_open_folder=lambda: calls.append("folder"),
+    )
+
+    assert tray.start() is True
+
+    labels = [item.text for item in tray._icon.menu]
+    assert "Pause or resume" in labels
+    assert "Open downloads folder" in labels
+    for item in tray._icon.menu:
+        item.action()
+    assert calls == ["show", "start", "pause", "folder", "quit"]

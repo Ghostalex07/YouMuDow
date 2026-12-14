@@ -68,6 +68,8 @@ class WindowLifecycle:
                 on_show=self.show_from_tray,
                 on_quit=self.quit_from_tray,
                 on_start_queue=lambda: window._schedule(window._on_start_queue),
+                on_toggle_pause=lambda: window._schedule(self.toggle_pause),
+                on_open_folder=lambda: window._schedule(window._on_open_folder),
             )
         return window._tray.start()
 
@@ -149,6 +151,14 @@ class WindowLifecycle:
             self._window.destroy()
         except (tk.TclError, RuntimeError):
             logger.debug("The window was already destroyed")
+
+    def toggle_pause(self) -> None:
+        """Pause or resume the queue from the tray menu."""
+        controller = self._window._controller
+        if controller.downloads_paused:
+            controller.resume_downloads()
+        else:
+            controller.pause_downloads()
 
     def quit(self) -> None:
         """File > Exit: always leaves the application, tray or not."""

@@ -276,7 +276,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     history.set_defaults(func=cli._cmd_history)
 
-    queue = subparsers.add_parser("queue", help="show or clear the saved queue")
+    queue = subparsers.add_parser(
+        "queue",
+        help="show, add, remove or run the saved queue",
+        description="Show the saved queue (default), add URLs, remove a URL, run it, "
+        "or clear it with --clear.",
+    )
     queue.add_argument(
         "--clear",
         action="store_true",
@@ -286,11 +291,11 @@ def build_parser() -> argparse.ArgumentParser:
     queue.add_argument(
         "queue_command",
         nargs="?",
-        choices=["list", "add", "run"],
+        choices=["list", "add", "rm", "run"],
         default="list",
-        help="list the queue (default), add URLs, or run the saved queue",
+        help="list (default), add URLs, remove a URL, or run the saved queue",
     )
-    queue.add_argument("urls", nargs="*", help="URLs to add when using `queue add`")
+    queue.add_argument("urls", nargs="*", help="URLs to add or remove")
     queue.set_defaults(func=cli._cmd_queue)
 
     library = subparsers.add_parser("library", help="inspect and repair the library")
@@ -343,13 +348,14 @@ def build_parser() -> argparse.ArgumentParser:
         "settings",
         help="read or change configuration values",
         description="Read or change configuration values. Examples: "
-        "`settings get output_path`, `settings set max_retries 3`, `settings list`.",
+        "`settings get output_path`, `settings set max_retries 3`, `settings list`, "
+        "`settings unset max_retries`, `settings reset`.",
     )
     settings.add_argument(
         "settings_command",
         nargs="?",
-        choices=("get", "set", "list"),
-        help="action to perform: get KEY, set KEY VALUE or list",
+        choices=("get", "set", "list", "unset", "reset"),
+        help="action: get KEY, set KEY VALUE, list, unset KEY or reset",
     )
     settings.add_argument("key", nargs="?", help="setting name (used by get and set)")
     settings.add_argument("value", nargs="?", help="value to store (used by set)")

@@ -6,10 +6,41 @@ español, arranca así sola, y puedes cambiarlo en **Ver → Idioma**.
 
 ## Instalar
 
+Tienes varias formas; elige la que encaje con cómo te gusta instalar cosas.
+
 **Binario** (lo más rápido): descarga el zip de la última release para tu
 sistema, descomprímelo y ejecuta `YouMuDow`. Necesita `ffmpeg` en el PATH.
 
-**Desde el código**:
+**pipx** (aislado y fácil de desinstalar):
+
+```bash
+pipx install "git+https://github.com/Ghostalex07/YouMuDow.git"
+youmudow                  # interfaz gráfica
+youmudow-cli --help       # línea de comandos
+pipx uninstall youmudow   # para quitarlo
+```
+
+**uv**:
+
+```bash
+uv tool install "git+https://github.com/Ghostalex07/YouMuDow.git"
+youmudow
+```
+
+**pip** (en el entorno activo):
+
+```bash
+pip install "git+https://github.com/Ghostalex07/YouMuDow.git"
+```
+
+YouMuDow no está publicado en PyPI, así que se instala desde el repositorio como
+se muestra arriba.
+
+Las tres instalaciones por Python necesitan Python 3.10+, tkinter y `ffmpeg`
+(`sudo apt install python3-tk ffmpeg` en Debian/Ubuntu,
+`sudo dnf install python3-tkinter ffmpeg` en Fedora).
+
+**Desde el código** (desarrollo):
 
 ```bash
 python3 -m venv .venv

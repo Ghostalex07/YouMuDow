@@ -81,6 +81,8 @@ _ES: dict[str, str] = {
     "DATE": "FECHA",
     "Remove from queue": "Quitar de la cola",
     "Open in browser": "Abrir en el navegador",
+    "Copy source URL": "Copiar URL de origen",
+    "Copy yt-dlp command": "Copiar comando de yt-dlp",
     "Clear": "Limpiar",
     "Clear History": "Borrar historial",
     "Retry": "Reintentar",

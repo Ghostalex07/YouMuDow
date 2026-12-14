@@ -1036,10 +1036,12 @@ def test_the_serve_token_help_explains_the_generated_token(capsys):
     assert "generated" in capsys.readouterr().out
 
 
-def test_the_queue_help_mentions_running_the_saved_queue(capsys):
+def test_the_queue_help_mentions_removing_and_running(capsys):
     with pytest.raises(SystemExit):
         _build_parser().parse_args(["queue", "--help"])
-    assert "run the saved queue" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "remove" in out
+    assert "saved queue" in out
 
 
 def test_subcommands_describe_the_shared_output_flags(capsys):
@@ -1742,3 +1744,93 @@ def test_queue_list_on_an_empty_queue_says_so(tmp_path, monkeypatch, capsys):
 
     assert cli.main(["queue"]) == 0
     assert "empty" in capsys.readouterr().out
+
+
+class TestSettingsUnsetAndReset:
+    def _isolate(self, tmp_path, monkeypatch):
+        from youmudow.app import config as config_module
+
+        monkeypatch.setattr(config_module, "CONFIG_FILE", tmp_path / "config.json")
+
+    def test_unset_restores_the_default_value(self, tmp_path, monkeypatch, capsys):
+        from youmudow.app.settings import DEFAULT_SETTINGS
+
+        self._isolate(tmp_path, monkeypatch)
+        assert main(["settings", "set", "max_retries", "4"]) == 0
+
+        assert main(["settings", "unset", "max_retries"]) == 0
+
+        assert f"max_retries = {DEFAULT_SETTINGS['max_retries']}" in capsys.readouterr().out
+
+    def test_unset_needs_a_key(self, tmp_path, monkeypatch, capsys):
+        self._isolate(tmp_path, monkeypatch)
+
+        assert main(["settings", "unset"]) == 2
+        assert "needs a key" in capsys.readouterr().err
+
+    def test_unset_rejects_an_unknown_key(self, tmp_path, monkeypatch, capsys):
+        self._isolate(tmp_path, monkeypatch)
+
+        assert main(["settings", "unset", "nope"]) == 1
+        assert "unknown setting" in capsys.readouterr().err
+
+    def test_reset_reports_and_persists(self, tmp_path, monkeypatch, capsys):
+        from youmudow.app.settings import DEFAULT_SETTINGS
+
+        self._isolate(tmp_path, monkeypatch)
+        main(["settings", "set", "max_retries", "4"])
+        capsys.readouterr()
+
+        assert main(["settings", "reset"]) == 0
+        assert "reset to their defaults" in capsys.readouterr().out
+
+        assert main(["settings", "get", "max_retries"]) == 0
+        assert str(DEFAULT_SETTINGS["max_retries"]) in capsys.readouterr().out
+
+
+class TestQueueRemove:
+    def test_removing_a_url_drops_it_from_the_queue(self, tmp_path, monkeypatch, capsys):
+        from youmudow import paths
+        from youmudow.services.library_store import LibraryStore
+
+        db = tmp_path / "queue.db"
+        monkeypatch.setattr(paths, "database_file", lambda: db)
+        main(["queue", "add", "https://x.test/a", "https://x.test/b"])
+        capsys.readouterr()
+
+        assert main(["queue", "rm", "https://x.test/a"]) == 0
+        assert "Removed 1" in capsys.readouterr().out
+
+        store = LibraryStore(db)
+        try:
+            assert store.queue_payloads()
+            assert len(store.queue_payloads()) == 1
+        finally:
+            store.close()
+
+    def test_removing_a_missing_url_says_so(self, tmp_path, monkeypatch, capsys):
+        from youmudow import paths
+
+        db = tmp_path / "queue.db"
+        monkeypatch.setattr(paths, "database_file", lambda: db)
+        main(["queue", "add", "https://x.test/a"])
+        capsys.readouterr()
+
+        assert main(["queue", "rm", "https://x.test/zzz"]) == 1
+        assert "Not in the queue" in capsys.readouterr().err
+
+    def test_removing_can_report_json(self, tmp_path, monkeypatch, capsys):
+        import json as json_module
+
+        from youmudow import paths
+
+        db = tmp_path / "queue.db"
+        monkeypatch.setattr(paths, "database_file", lambda: db)
+        main(["queue", "add", "https://x.test/a"])
+        capsys.readouterr()
+
+        assert main(["queue", "rm", "https://x.test/a", "--json"]) == 0
+        assert json_module.loads(capsys.readouterr().out) == {
+            "removed": 1,
+            "missing": [],
+        }

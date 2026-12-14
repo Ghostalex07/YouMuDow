@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.32.0] - 2026-12-14
+
+### Added
+
+- `settings get KEY`, `settings set KEY VALUE` and `settings list` in the CLI,
+  alongside the existing `--get/--set/--json` forms
+- Keyboard accessibility coverage: every documented shortcut is checked, plus
+  the focus order of the search box and the focus grab of dialogs
+- A scheduled end-to-end workflow (`e2e.yml`) that runs the opt-in real-yt-dlp
+  tests weekly and on demand
+- A `make ci` target that mirrors the lint, format, type and test gates
+
+### Changed
+
+- `ui/window.py` is split into `window_layout.py` (widget construction) and
+  `window_commands.py` (menu, library and maintenance commands); behaviour and
+  the public surface of `MainWindow` are unchanged
+- Test coverage is enforced on statements and documented exclusions, and the
+  suite grew from 1 279 to roughly 1 330 tests
+- `LICENSE` metadata uses the SPDX string form, which removes the setuptools
+  deprecation warning
+
+### Fixed
+
+- `queue add` no longer crashes when the saved queue contains a corrupt entry;
+  the unreadable entries are dropped instead of aborting the rewrite
+- The integration `pump()` helper lives in its own module so the unit and
+  integration conftests can no longer shadow each other under `--cov`
+- Polling tests use events instead of sleeps where a sleep was masking races
+
 ## [1.31.7] - 2026-12-13
 
 ### Added

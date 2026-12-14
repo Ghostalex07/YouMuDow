@@ -271,5 +271,26 @@ def test_right_click_offers_removing_and_opening(root, monkeypatch):
 
     panel._on_right_click(SimpleNamespace(y=1, x_root=0, y_root=0))
 
-    assert menu.add_command.call_count == 2
+    assert menu.add_command.call_count == 4
     menu.tk_popup.assert_called_once_with(0, 0)
+
+
+def test_copying_from_the_context_menu_uses_the_clipboard(root, monkeypatch):
+    panel, window = _panel(root)
+    video = _video(1)
+    snapshot = _snapshot(queue=[video])
+    window._controller.state.get_snapshot.return_value = snapshot
+    panel.update_display(snapshot)
+    panel._queue_tree.identify_row = Mock(return_value="q1")
+    menu = Mock()
+    monkeypatch.setattr(
+        "youmudow.ui.widgets.queue_panel.tk.Menu", lambda *args, **kwargs: menu
+    )
+
+    panel._on_right_click(SimpleNamespace(y=1, x_root=0, y_root=0))
+
+    commands = [call.kwargs["command"] for call in menu.add_command.call_args_list]
+    commands[-2]()
+    assert root.clipboard_get() == video.url
+    commands[-1]()
+    assert root.clipboard_get() == f"yt-dlp {video.url}"

@@ -32,10 +32,14 @@ class TrayIcon:
         on_quit: Callable[[], None],
         on_start_queue: Callable[[], None],
         image_factory: Callable[[], Any] | None = None,
+        on_toggle_pause: Callable[[], None] | None = None,
+        on_open_folder: Callable[[], None] | None = None,
     ) -> None:
         self._on_show = on_show
         self._on_quit = on_quit
         self._on_start_queue = on_start_queue
+        self._on_toggle_pause = on_toggle_pause
+        self._on_open_folder = on_open_folder
         self._image_factory = image_factory or default_image
         self._icon: Any = None
         self._thread: threading.Thread | None = None
@@ -63,11 +67,20 @@ class TrayIcon:
         ready = threading.Event()
         failure: list[BaseException] = []
         try:
-            menu = pystray.Menu(
+            entries = [
                 pystray.MenuItem("Show", lambda: self._on_show(), default=True),
                 pystray.MenuItem("Start downloads", lambda: self._on_start_queue()),
-                pystray.MenuItem("Quit", lambda: self._on_quit()),
-            )
+            ]
+            if self._on_toggle_pause is not None:
+                entries.append(
+                    pystray.MenuItem("Pause or resume", lambda: self._on_toggle_pause())
+                )
+            if self._on_open_folder is not None:
+                entries.append(
+                    pystray.MenuItem("Open downloads folder", lambda: self._on_open_folder())
+                )
+            entries.append(pystray.MenuItem("Quit", lambda: self._on_quit()))
+            menu = pystray.Menu(*entries)
             icon = pystray.Icon("youmudow", self._image_factory(), "YouMuDow", menu)
         except Exception as exc:  # noqa: BLE001 - a broken tray must never break the app
             logger.warning("Could not create the tray icon: %s", exc)
