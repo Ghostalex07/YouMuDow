@@ -121,13 +121,14 @@ def test_add_dedups_beyond_the_first_fifty_entries(tmp_path, monkeypatch):
     assert sum(1 for e in service.get_all() if e.url == "https://x.test/0") == 1
 
 
-def test_an_unreadable_history_file_starts_empty(monkeypatch, caplog):
+def test_an_unreadable_history_file_starts_empty(tmp_path, monkeypatch, caplog):
     from youmudow.services import history_service as hs
 
-    def explode(*_args, **_kwargs):
-        raise OSError("disk gone")
-
-    monkeypatch.setattr(hs.Path, "read_text", explode)
+    # A directory exists but cannot be read, so the failure is deterministic
+    # even on a clean machine with no history file.
+    unreadable = tmp_path / "history.json"
+    unreadable.mkdir()
+    monkeypatch.setattr(hs, "HISTORY_FILE", unreadable)
 
     with caplog.at_level("WARNING", logger="youmudow.services.history_service"):
         service = HistoryService()

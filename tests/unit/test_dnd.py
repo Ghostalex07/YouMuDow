@@ -4,6 +4,8 @@ import sys
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
+
 from youmudow.ui.dnd import parse_drop_data, register_drop_target
 
 
@@ -70,10 +72,14 @@ def test_create_root_falls_back_without_tkinterdnd2(monkeypatch):
     from youmudow.ui import dnd
 
     monkeypatch.setitem(sys.modules, "tkinterdnd2", None)
-    root = dnd.create_root()
-
-    assert isinstance(root, tk.Tk)
-    root.destroy()
+    try:
+        root = dnd.create_root()
+    except tk.TclError:
+        pytest.skip("this Python has no usable Tcl installation")
+    try:
+        assert isinstance(root, tk.Tk)
+    finally:
+        root.destroy()
 
 
 def test_create_root_falls_back_when_the_extension_fails(monkeypatch):
@@ -90,7 +96,10 @@ def test_create_root_falls_back_when_the_extension_fails(monkeypatch):
 
     fake.TkinterDnD = Broken  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "tkinterdnd2", fake)
-    root = dnd.create_root()
+    try:
+        root = dnd.create_root()
+    except tk.TclError:
+        pytest.skip("this Python has no usable Tcl installation")
 
     assert isinstance(root, tk.Tk)
     root.destroy()
