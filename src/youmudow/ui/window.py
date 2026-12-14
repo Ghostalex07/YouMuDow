@@ -23,6 +23,7 @@ from youmudow.domain.models import Video
 from youmudow.domain.power import poweroff_command
 from youmudow.domain.sizes import format_size
 from youmudow.domain.storage import free_bytes, has_room_for
+from youmudow.domain.url_batch import parse_url_list
 from youmudow.i18n import t
 from youmudow.services.thumbnail_cache import ThumbnailCache
 from youmudow.services.thumbnail_loader import ThumbnailLoader
@@ -401,6 +402,10 @@ class MainWindow(WindowLayoutMixin, WindowCommandsMixin, MainWindowProtocol):
         if not text or search_bar is None:
             self._set_status(t("Nothing to paste"))
             return
+        if len(parse_url_list(text)) > 1:
+            # Several links at once are a batch, not a search.
+            self._import_urls_text(text)
+            return
         search_bar.search_var.set(text)
         self._on_search()
 
@@ -413,6 +418,9 @@ class MainWindow(WindowLayoutMixin, WindowCommandsMixin, MainWindowProtocol):
         search_bar = self._search_bar
         if not urls or search_bar is None:
             self._set_status(t("Drop a supported link to search it"))
+            return
+        if len(urls) > 1:
+            self._import_urls_text("\n".join(urls))
             return
         search_bar.search_var.set(urls[0])
         self._on_search()

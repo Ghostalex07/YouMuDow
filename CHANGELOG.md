@@ -13,6 +13,10 @@ All notable changes to this project will be documented in this file.
   `queue export [--json|--csv PATH]` prints or writes it
 - `history rm URL...` deletes finished downloads by URL
 - `download --list-formats URL` shows the formats yt-dlp offers for a video
+- Pasting or dropping several links at once queues them as a batch instead of
+  searching the first one
+- A desktop notification reports how many downloads finished and how many
+  failed when the queue drains (`notify_when_done` turns it off)
 - The queue context menu can copy the source URL or the equivalent yt-dlp
   command, and the tray menu gained "Pause or resume" and
   "Open downloads folder"

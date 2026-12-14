@@ -82,7 +82,8 @@ Global flags: `--config FILE` (use another configuration file), `-v/--verbose`,
 Settings are persisted automatically to a JSON file under the OS config
 directory (e.g. `~/.config/youmudow/config.json` on Linux). This includes the
 output folder, default format/quality, cookie options, window geometry,
-`playlist_limit`, `max_retries` and `minimize_to_tray`.
+`playlist_limit`, `max_retries`, `minimize_to_tray` and `notify_when_done`
+(disable the desktop notification shown when the queue drains).
 
 Besides `config.json` the app keeps `queue.json` (pending queue), `history.json`
 (download history) and `youmudow.log`.

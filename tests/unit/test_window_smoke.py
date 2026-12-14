@@ -1214,3 +1214,37 @@ def test_the_closing_overlay_tolerates_a_destroyed_root(main_window, monkeypatch
     window.show_closing_overlay()
 
     assert window._closing_overlay is None
+
+
+class TestSeveralUrlsAtOnce:
+    def test_pasting_several_links_queues_them_all(self, main_window):
+        window, controller = main_window
+        calls = []
+        window._import_urls_text = lambda text: calls.append(text) or 0
+        window._tk_root.clipboard_clear()
+        window._tk_root.clipboard_append("https://x.test/a\nhttps://x.test/b")
+
+        window._paste_from_clipboard()
+
+        assert calls == ["https://x.test/a\nhttps://x.test/b"]
+        controller.search.assert_not_called()
+
+    def test_dropping_several_links_queues_them_all(self, main_window):
+        window, controller = main_window
+        calls = []
+        window._import_urls_text = lambda text: calls.append(text) or 0
+
+        window._accept_dropped_urls(["https://x.test/a", "https://x.test/b"])
+
+        assert calls == ["https://x.test/a\nhttps://x.test/b"]
+        controller.search.assert_not_called()
+
+    def test_dropping_a_single_link_still_searches_it(self, main_window, monkeypatch):
+        window, _controller = main_window
+        search = Mock()
+        monkeypatch.setattr(window, "_on_search", search)
+
+        window._accept_dropped_urls(["https://x.test/a"])
+
+        assert window._search_bar.search_var.get() == "https://x.test/a"
+        search.assert_called_once()

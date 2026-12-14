@@ -1,5 +1,27 @@
 # YouMuDow — Backlog técnico
 
+## Estado actual (2026-12-14, 1.32.0) — leer esto primero
+
+La 1.32.0 cierra la tanda de producto y calidad:
+
+- CLI: `settings get/set/list/unset/reset`, `queue rm`, `queue export`,
+  `history rm`, `download --list-formats`, y los comandos movidos a
+  `cli_commands.py` (el `cli.py` es solo el despacho).
+- Interfaz: pegar/arrastrar varias URLs encola el lote, aviso de escritorio al
+  terminar la cola (`notify_when_done`), copiar URL/comando yt-dlp desde la
+  cola, y Pause/Resume + Open downloads folder en la bandeja.
+- Calidad: 100 % de sentencias cubiertas (gate `fail_under = 100`, sin medir
+  ramas) con tres `pragma: no cover` justificados; suite verde en Linux,
+  Windows y Pillow mínimo; los tests de polling esperan eventos.
+- Distribución: `requirements.lock` con hashes, atestación de procedencia,
+  `SOURCE_DATE_EPOCH`, workflow E2E semanal, `make ci`, pre-commit y modo
+  portable documentado.
+
+Sigue fuera, por no ser ejecutable aquí: firma de Windows (sin certificado),
+builds bit a bit reproducibles con PyInstaller, E2E con red en cada PR, macOS
+y Windows Job Objects (requiere la API `Win32_Job`; en POSIX el grupo de
+procesos ya cubre el caso).
+
 ## Cobertura de tests (2026-12-14)
 
 La suite cubre el 97 % de las sentencias. Las líneas que quedan son casi todas

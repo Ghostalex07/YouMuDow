@@ -89,6 +89,8 @@ _ES: dict[str, str] = {
     "Auto-scroll": "Desplazar automáticamente",
     # Status bar
     "Ready": "Listo",
+    "Queue finished": "Cola terminada",
+    "{done} downloaded, {failed} failed": "{done} descargadas, {failed} fallidas",
     "Closing application...": "Cerrando la aplicación...",
     "Downloads stopped": "Descargas detenidas",
     "Starting downloads...": "Iniciando descargas...",

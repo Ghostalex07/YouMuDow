@@ -224,7 +224,7 @@ Settings live in the OS config directory as JSON:
 
 | File | Contents |
 |---|---|
-| `config.json` | format, quality, output folder, `playlist_limit`, `max_retries`, `minimize_to_tray`, theme, cookies, search history |
+| `config.json` | format, quality, output folder, `playlist_limit`, `max_retries`, `minimize_to_tray`, `notify_when_done`, theme, cookies, search history |
 | `youmudow.db` | SQLite library: download history, pending queue and subscriptions (WAL mode) |
 | `youmudow.log` | application log (rotates at 5 MB, three backups) |
 

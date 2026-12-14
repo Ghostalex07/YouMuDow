@@ -31,6 +31,7 @@ class Settings(TypedDict):
     options_panel_open: bool
     theme: str
     minimize_to_tray: bool
+    notify_when_done: bool
     concurrent_downloads: int
     max_retries: int
     language: str
@@ -64,6 +65,7 @@ DEFAULT_SETTINGS: Settings = {
     "options_panel_open": False,
     "theme": "dark",
     "minimize_to_tray": False,
+    "notify_when_done": True,
     "concurrent_downloads": 1,
     "max_retries": 2,
     "language": "auto",
