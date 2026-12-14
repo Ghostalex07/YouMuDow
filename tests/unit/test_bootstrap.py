@@ -110,3 +110,15 @@ def test_build_services_can_skip_opening_a_store(monkeypatch, tmp_path):
     services = build_services(Mock(), open_store=False)
     assert services.library_store is None
     assert services.controller is not None
+
+
+def test_build_services_opens_the_shared_library_by_default(monkeypatch, tmp_path):
+    """The default path is what every entry point gets: one shared store."""
+    store = Mock()
+    monkeypatch.setattr("youmudow.bootstrap.open_library_store", lambda: store)
+    monkeypatch.setattr("youmudow.paths.queue_file", lambda: tmp_path / "queue.json")
+
+    services = build_services(Mock(), open_store=True)
+
+    assert services.library_store is store
+    assert services.controller._library_store is store

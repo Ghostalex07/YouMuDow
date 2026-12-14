@@ -1834,3 +1834,105 @@ class TestQueueRemove:
             "removed": 1,
             "missing": [],
         }
+
+
+class TestHistoryRemove:
+    def _seed(self, db):
+        from youmudow.domain.models import HistoryEntry
+        from youmudow.services.library_store import LibraryStore
+
+        store = LibraryStore(db)
+        for url in ("https://x.test/one", "https://x.test/two"):
+            store.add_history(
+                HistoryEntry(
+                    title=url,
+                    url=url,
+                    uploader="",
+                    file_format="mp3",
+                    output_path="/tmp/x.mp3",
+                    downloaded_at="2026-12-14T00:00:00+00:00",
+                )
+            )
+        store.close()
+
+    def test_removing_a_url_deletes_its_rows(self, tmp_path, monkeypatch, capsys):
+        from youmudow import paths
+        from youmudow.services.library_store import LibraryStore
+
+        db = tmp_path / "history.db"
+        monkeypatch.setattr(paths, "database_file", lambda: db)
+        self._seed(db)
+
+        assert cli.main(["history", "rm", "https://x.test/one"]) == 0
+        assert "Removed 1 history row(s)." in capsys.readouterr().out
+        store = LibraryStore(db)
+        try:
+            assert [e.url for e in store.history(10)] == ["https://x.test/two"]
+        finally:
+            store.close()
+
+    def test_removing_an_unknown_url_is_reported(self, tmp_path, monkeypatch, capsys):
+        from youmudow import paths
+
+        db = tmp_path / "history.db"
+        monkeypatch.setattr(paths, "database_file", lambda: db)
+        self._seed(db)
+
+        assert cli.main(["history", "rm", "https://x.test/none"]) == 1
+        assert "Removed 0 history row(s)." in capsys.readouterr().out
+
+
+class TestQueueExport:
+    def test_exporting_prints_json(self, tmp_path, monkeypatch, capsys):
+        from youmudow import paths
+
+        db = tmp_path / "queue.db"
+        monkeypatch.setattr(paths, "database_file", lambda: db)
+        assert cli.main(["queue", "add", "https://x.test/a"]) == 0
+        capsys.readouterr()
+
+        assert cli.main(["queue", "export"]) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload[0]["url"] == "https://x.test/a"
+
+    def test_exporting_writes_csv(self, tmp_path, monkeypatch, capsys):
+        from youmudow import paths
+
+        db = tmp_path / "queue.db"
+        monkeypatch.setattr(paths, "database_file", lambda: db)
+        assert cli.main(["queue", "add", "https://x.test/a"]) == 0
+        capsys.readouterr()
+        target = tmp_path / "queue.csv"
+
+        assert cli.main(["queue", "export", "--csv", str(target)]) == 0
+        assert "Wrote 1 queue entry(s)" in capsys.readouterr().out
+        rows = target.read_text(encoding="utf-8").splitlines()
+        assert rows[0] == "title,url,uploader,duration"
+        assert "https://x.test/a" in rows[1]
+
+
+class TestListFormats:
+    def test_listing_formats_prints_a_table(self, monkeypatch, capsys):
+        from youmudow.domain.formats import FormatInfo
+
+        formats = [
+            FormatInfo(
+                format_id="137", ext="mp4", height=1080, abr=0, tbr=4500, filesize=10_000_000
+            )
+        ]
+        monkeypatch.setattr(cli.SearchService, "get_formats", lambda self, url: formats)
+
+        assert cli.main(["download", "https://x.test/a", "--list-formats"]) == 0
+        out = capsys.readouterr().out
+        assert "137" in out
+        assert "1080p" in out
+
+    def test_listing_formats_can_print_json(self, monkeypatch, capsys):
+        from youmudow.domain.formats import FormatInfo
+
+        formats = [FormatInfo(format_id="140", ext="m4a", height=0, abr=128.0, tbr=0, filesize=0)]
+        monkeypatch.setattr(cli.SearchService, "get_formats", lambda self, url: formats)
+
+        assert cli.main(["download", "https://x.test/a", "--list-formats", "--json"]) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload[0]["format_id"] == "140"

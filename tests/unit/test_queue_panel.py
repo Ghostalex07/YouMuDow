@@ -283,9 +283,7 @@ def test_copying_from_the_context_menu_uses_the_clipboard(root, monkeypatch):
     panel.update_display(snapshot)
     panel._queue_tree.identify_row = Mock(return_value="q1")
     menu = Mock()
-    monkeypatch.setattr(
-        "youmudow.ui.widgets.queue_panel.tk.Menu", lambda *args, **kwargs: menu
-    )
+    monkeypatch.setattr("youmudow.ui.widgets.queue_panel.tk.Menu", lambda *args, **kwargs: menu)
 
     panel._on_right_click(SimpleNamespace(y=1, x_root=0, y_root=0))
 

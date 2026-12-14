@@ -431,3 +431,25 @@ def test_a_queue_file_that_is_not_an_array_is_ignored(tmp_path):
         assert store.import_queue_json(legacy) == 0
     finally:
         store.close()
+
+
+def test_remove_history_url_deletes_every_row_for_it(tmp_path):
+    store = LibraryStore(tmp_path / "lib.db")
+    try:
+        for url in ("https://x.test/same", "https://x.test/other"):
+            store.add_history(
+                HistoryEntry(
+                    title=url,
+                    url=url,
+                    uploader="",
+                    file_format="mp3",
+                    output_path=f"/tmp/{url.rsplit('/', 1)[-1]}.mp3",
+                    downloaded_at="2026-01-01T00:00:00+00:00",
+                )
+            )
+
+        assert store.remove_history_url("https://x.test/same") == 1
+        assert [e.url for e in store.history(10)] == ["https://x.test/other"]
+        assert store.remove_history_url("https://x.test/none") == 0
+    finally:
+        store.close()

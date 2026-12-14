@@ -191,7 +191,10 @@ def test_a_thumbnail_without_a_video_id_is_fetched_directly(root, monkeypatch):
 
     monkeypatch.setattr("youmudow.services.thumbnail_loader.urlopen", fake_urlopen)
 
-    assert loader._fetch("https://x.test/a.jpg") == b"data"
+    try:
+        assert loader._fetch("https://x.test/a.jpg") == b"data"
+    finally:
+        loader.shutdown()
     cache.put.assert_not_called()
     assert fetched == ["https://x.test/a.jpg"]
 
@@ -204,4 +207,36 @@ def test_a_failing_fetch_returns_none_and_is_logged(root, monkeypatch):
 
     monkeypatch.setattr("youmudow.services.thumbnail_loader.urlopen", boom)
 
-    assert loader._fetch("https://x.test/a.jpg") is None
+    try:
+        assert loader._fetch("https://x.test/a.jpg") is None
+    finally:
+        loader.shutdown()
+
+
+def test_shutdown_survives_a_root_that_cannot_cancel_the_poll(tmp_path):
+    """A destroyed Tk root may refuse the cancel; shutdown must still finish."""
+    root = Mock()
+    root.after.return_value = "poll-1"
+    root.after_cancel.side_effect = ValueError("no such timer")
+    loader = ThumbnailLoader(root, ThumbnailCache(tmp_path), ThumbnailService())
+
+    loader.shutdown()
+
+    assert not loader._thread.is_alive()
+
+
+def test_a_request_queued_after_shutdown_is_never_delivered(tmp_path):
+    root = Mock()
+    root.after.return_value = "poll-1"
+    loader = ThumbnailLoader(root, ThumbnailCache(tmp_path), ThumbnailService())
+    delivered = []
+    try:
+        loader._stop.set()
+        loader.request("https://youtu.be/aaaaaaaaaaa", lambda url, data: delivered.append(url))
+        loader._queue.put(None)
+        loader._thread.join(2.0)
+    finally:
+        loader.shutdown()
+
+    assert delivered == []
+    assert not loader._thread.is_alive()

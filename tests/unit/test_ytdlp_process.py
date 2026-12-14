@@ -6,6 +6,7 @@ import time
 
 from youmudow.adapters.ytdlp_process import (
     CANCELLED_RETURNCODE,
+    TIMEOUT_RETURNCODE,
     run_capture,
     shutdown_all,
 )
@@ -423,3 +424,83 @@ def test_killing_falls_back_to_the_process_when_the_group_is_gone(monkeypatch):
     process = Mock(pid=1)
     module.kill_process_group(process)
     process.kill.assert_called_once()
+
+
+def test_run_capture_returns_the_timeout_marker_when_time_is_already_up():
+    result = run_capture(_sleep_args(30), timeout=0)
+
+    assert result.returncode == TIMEOUT_RETURNCODE
+    assert result.stdout == ""
+
+
+class _ExplodingPopen:
+    """A child whose output pipe cannot be read at all."""
+
+    pid = 999_999
+    stdout = None
+    stderr = None
+    returncode = None
+
+    def __init__(self) -> None:
+        self.terminated = False
+        self.killed = False
+
+    def communicate(self, timeout=None):
+        raise RuntimeError("the pipe was closed underneath us")
+
+    def poll(self):
+        return None
+
+    def wait(self, timeout=None):
+        return 0
+
+    def terminate(self):
+        self.terminated = True
+
+    def kill(self):
+        self.killed = True
+
+
+def test_run_capture_terminates_the_child_when_reading_it_fails(monkeypatch):
+    import pytest
+
+    import youmudow.adapters.ytdlp_process as module
+
+    fake = _ExplodingPopen()
+    monkeypatch.setattr(module.subprocess, "Popen", lambda *a, **k: fake)
+
+    with pytest.raises(RuntimeError):
+        module.run_capture(["yt-dlp", "https://x.test/v"], timeout=5)
+
+    assert fake.terminated or fake.killed, "a child that cannot be read must not be left running"
+
+
+class _ExplodingStdout:
+    """Yields one usable line, then fails the way a closed pipe does."""
+
+    def __iter__(self):
+        yield "[download] Destination: /tmp/x.mp3\n"
+        raise OSError("stream died")
+
+    def close(self):
+        pass
+
+
+def test_run_process_keeps_what_it_read_before_the_pipe_broke(monkeypatch, tmp_path, caplog):
+    import logging
+
+    import youmudow.adapters.ytdlp_process as module
+
+    fake = _FakeProcess(_ExplodingStdout())
+    monkeypatch.setattr(module.subprocess, "Popen", lambda *a, **k: fake)
+
+    with caplog.at_level(logging.DEBUG, logger="youmudow.adapters.ytdlp_process"):
+        code, errors, destinations, already = module.run_process(
+            ["yt-dlp"], tmp_path, _video(), None, None, _config()
+        )
+
+    assert code == 0
+    assert errors == []
+    assert destinations == ["/tmp/x.mp3"]
+    assert already == []
+    assert "Output reader stopped" in caplog.text

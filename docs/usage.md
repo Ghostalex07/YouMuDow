@@ -25,11 +25,12 @@ exhausted, and the button disables itself.
 
 - Failed downloads retry with a growing wait (`max_retries`, default 2, range
   0-5). Cancelling during a retry stops immediately.
-- The pending queue is written to `queue.json` and restored on the next start;
-  a download interrupted by quitting is queued again.
+- The pending queue lives in `youmudow.db` (WAL) and is restored on the next
+  start; a download interrupted by quitting is queued again.
 - `View > Keep Running in Tray` makes the close button hide the window instead
   of quitting, so the queue keeps going. The tray menu offers Show, Start
-  downloads and Quit; Quit runs the same shutdown as `File > Exit`.
+  downloads, Pause or resume, open the downloads folder and Quit; Quit runs the
+  same shutdown as `File > Exit`.
 
 ## Command-Line Interface
 
@@ -41,6 +42,7 @@ youmudow-cli download "URL" --format mp3 --quality 320kbps --output ~/Downloads
 youmudow-cli download "URL" --preset music-320 --subtitles es,en
 youmudow-cli download --from-file canciones.txt --polite --json
 youmudow-cli download "URL" --dry-run          # show the plan, no network
+youmudow-cli download "URL" --list-formats     # every stream yt-dlp offers
 youmudow-cli search "lofi beats" --limit 10 --json
 ```
 
@@ -50,13 +52,15 @@ Download options: `--format`, `--quality`, `--output DIR`, `--limit N`
 `--split-chapters`, `--cookies FILE`, `--browser NAME`, `--rate-limit RATE`,
 `--sleep SECONDS`, `--polite` (1M-rate limit plus a 2 s pause between requests),
 `--proxy URL`, `--concurrent N`, `--retries N`, `--shutdown-when-done`,
-`--skip-metadata`, `--from-file PATH`, `--json`, `--dry-run`.
+`--skip-metadata`, `--from-file PATH`, `--json`, `--dry-run`, `--list-formats`.
 
 Library and queue commands:
 
 ```bash
 youmudow-cli history [--limit N] [--json] [--csv FILE] [--search TEXT] [--clear]
-youmudow-cli queue [--json] [--clear] | queue add URL... | queue run
+youmudow-cli history rm URL...              # drop the rows for those URLs
+youmudow-cli queue [--json] [--clear] | queue add URL... | queue rm URL...
+youmudow-cli queue export [--json] [--csv FILE] | queue run
 youmudow-cli library check [--json]
 youmudow-cli library scan FOLDER [--import] [--json]
 youmudow-cli library stats [--json]
@@ -64,7 +68,9 @@ youmudow-cli library duplicates [--delete] [--json]
 youmudow-cli library remove URL | library remove --missing
 ```
 
-Other commands: `settings --set KEY=VALUE`/`--get KEY`/`--json`,
+Other commands: `settings get KEY` / `settings set KEY VALUE` / `settings list`
+(also `--set KEY=VALUE`/`--get KEY`/`--json`), `settings unset KEY`,
+`settings reset`,
 `doctor [--output FILE]`, `update`, `serve`, `completion bash|zsh|fish`,
 `--version`.
 

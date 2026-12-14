@@ -34,6 +34,26 @@ Dependencies flow strictly downward: `ui → app → services → domain`, with
 `adapters` sitting at the boundary to the outside world. Each layer imports only
 from the layers below it.
 
+```mermaid
+flowchart TD
+    UI["ui/ — Tkinter widgets"]
+    APP["app/ — controller, state, config, events"]
+    SERVICES["services/ — downloads, search, library"]
+    ADAPTERS["adapters/ — yt-dlp, ffmpeg, browsers"]
+    DOMAIN["domain/ — models, enums, validators"]
+    EXT["External: yt-dlp · ffmpeg · browser profiles"]
+
+    UI --> APP
+    UI --> SERVICES
+    UI --> DOMAIN
+    APP --> SERVICES
+    APP --> DOMAIN
+    SERVICES --> ADAPTERS
+    SERVICES --> DOMAIN
+    ADAPTERS --> DOMAIN
+    ADAPTERS --> EXT
+```
+
 ## Dependency Rules
 
 | Layer | May import from | Must not import from |

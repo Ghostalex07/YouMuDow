@@ -2,6 +2,8 @@
 
 from unittest.mock import patch
 
+import pytest
+
 
 class TestNotify:
     def test_linux_uses_notify_send(self):
@@ -92,3 +94,50 @@ def test_a_failing_click_handler_is_logged(monkeypatch):
             break
         time.sleep(0.01)
     assert done == [1]
+
+
+def test_linux_with_a_click_handler_uses_the_action_bubble(monkeypatch):
+    """A Retry handler must go through the clickable bubble, not a plain one."""
+    from youmudow.services import notification_service as notify
+
+    calls = []
+
+    def fake_action(title, message, on_click):
+        calls.append((title, message, on_click))
+
+    monkeypatch.setattr(notify.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(notify, "_notify_with_action", fake_action)
+    monkeypatch.setattr(
+        notify.subprocess, "Popen", lambda *a, **k: pytest.fail("a plain bubble was shown")
+    )
+
+    def handler():
+        pass
+
+    notify.notify("Title", "Message", on_click=handler)
+
+    assert calls == [("Title", "Message", handler)]
+
+
+def test_a_failing_action_bubble_is_logged_and_never_clicks(monkeypatch, caplog):
+    import logging
+    import time
+
+    from youmudow.services import notification_service as notify
+
+    def boom(*args, **kwargs):
+        raise OSError("notify-send is not installed")
+
+    monkeypatch.setattr(notify.subprocess, "run", boom)
+    caplog.set_level(logging.DEBUG, logger="youmudow.services.notification_service")
+    clicked = []
+
+    notify._notify_with_action("t", "m", lambda: clicked.append(1))
+
+    for _ in range(200):
+        if "Could not show desktop notification" in caplog.text:
+            break
+        time.sleep(0.01)
+
+    assert "Could not show desktop notification" in caplog.text
+    assert clicked == []

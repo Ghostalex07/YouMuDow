@@ -77,3 +77,15 @@ def test_a_second_instance_exits_without_building_the_services(monkeypatch, wire
 
     build.assert_not_called()
     wired.run.assert_not_called()
+
+
+def test_running_the_package_with_dash_m_calls_main(monkeypatch):
+    """``python -m youmudow`` must reach the same entry point as the script."""
+    import runpy
+
+    called = []
+    monkeypatch.setattr(main_module, "main", lambda: called.append(1))
+
+    runpy.run_module("youmudow", run_name="__main__", alter_sys=True)
+
+    assert called == [1]

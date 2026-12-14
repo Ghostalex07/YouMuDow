@@ -219,12 +219,49 @@ def _record_download(store: LibraryStore | None, video: Video) -> None:
     )
 
 
+def _cmd_list_formats(args: argparse.Namespace, config: AppConfig) -> int:
+    """Print every format yt-dlp offers for a URL, without downloading."""
+    from youmudow.domain.sizes import format_size
+
+    if not is_supported_url(args.url):
+        print(f"Invalid URL: {args.url}", file=sys.stderr)
+        return 2
+    formats = SearchService().get_formats(args.url)
+    if not formats:
+        print(f"No formats found for {args.url}", file=sys.stderr)
+        return 1
+    rows: list[dict[str, Any]] = [
+        {
+            "format_id": fmt.format_id,
+            "ext": fmt.ext,
+            "height": fmt.height,
+            "abr": fmt.abr,
+            "tbr": fmt.tbr,
+            "filesize": fmt.filesize,
+            "vcodec": fmt.vcodec,
+            "acodec": fmt.acodec,
+        }
+        for fmt in formats
+    ]
+    if getattr(args, "as_json", False):
+        print(json.dumps(rows, indent=2))
+        return 0
+    for row in rows:
+        kind = f"{row['height']}p" if row["height"] else "audio"
+        bitrate = f"{row['abr']:.0f}k" if row["abr"] else f"{row['tbr']:.0f}k"
+        size = format_size(row["filesize"]) if row["filesize"] else "?"
+        print(f"{row['format_id']:>6}  {row['ext']:<6} {kind:<7} {bitrate:>7}  {size:>8}")
+    return 0
+
+
 def _cmd_download(args: argparse.Namespace, config: AppConfig) -> int:
     if args.from_file:
         return _cmd_download_batch(args, config)
     if not args.url:
         print("Either a URL or --from-file is required", file=sys.stderr)
         return 2
+    if getattr(args, "list_formats", False):
+        return _cmd_list_formats(args, config)
     options = _resolve_options(args, config)
     output_dir = args.output or config.output_path
     if getattr(args, "dry_run", False):
@@ -358,6 +395,21 @@ def _cmd_history(args: argparse.Namespace, config: AppConfig) -> int:
             store.close()
         print("Download history cleared.")
         return 0
+    if getattr(args, "history_command", None) == "rm":
+        urls = list(getattr(args, "urls", []))
+        if not urls:
+            store.close()
+            print("history rm needs at least one URL", file=sys.stderr)
+            return 2
+        try:
+            removed = sum(store.remove_history_url(url) for url in urls)
+        finally:
+            store.close()
+        if getattr(args, "as_json", False):
+            print(json.dumps({"removed": removed}))
+        else:
+            print(f"Removed {removed} history row(s).")
+        return 0 if removed else 1
     try:
         if getattr(args, "search_term", None):
             entries = store.search_history(args.search_term)[: args.limit]
@@ -847,6 +899,41 @@ def _queue_remove(store: LibraryStore, args: argparse.Namespace) -> int:
     return 0 if removed else 1
 
 
+def _queue_export(store: LibraryStore, args: argparse.Namespace) -> int:
+    """Dump the saved queue as JSON (default) or CSV."""
+    entries: list[dict[str, Any]] = []
+    for payload in store.queue_payloads():
+        try:
+            data = json.loads(payload)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        entries.append(
+            {
+                "title": data.get("title", ""),
+                "url": data.get("url", ""),
+                "uploader": data.get("uploader", ""),
+                "duration": data.get("duration", 0),
+            }
+        )
+    csv_path = getattr(args, "csv_path", None)
+    if csv_path is not None:
+        import csv
+
+        with open(csv_path, "w", encoding="utf-8", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["title", "url", "uploader", "duration"])
+            for entry in entries:
+                writer.writerow(
+                    [entry["title"], entry["url"], entry["uploader"], entry["duration"]]
+                )
+        print(f"Wrote {len(entries)} queue entry(s) to {csv_path}.")
+        return 0
+    print(json.dumps(entries, indent=2))
+    return 0
+
+
 def _cmd_queue(args: argparse.Namespace, config: AppConfig) -> int:
     from youmudow.services.queue_store import video_from_dict
 
@@ -859,6 +946,8 @@ def _cmd_queue(args: argparse.Namespace, config: AppConfig) -> int:
             return _queue_add(store, args)
         if args.queue_command == "rm":
             return _queue_remove(store, args)
+        if args.queue_command == "export":
+            return _queue_export(store, args)
         if args.queue_command == "run":
             return _queue_run(store, args, config)
         if args.clear:

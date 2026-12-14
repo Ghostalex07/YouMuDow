@@ -943,3 +943,141 @@ def test_unremovable_duplicates_are_skipped(tmp_path):
     group = DuplicateGroup(keep=entry, extras=(entry,))
 
     assert controller.delete_duplicates([group]) == (0, 0)
+
+
+def test_a_search_superseded_while_thumbnails_load_is_dropped():
+    """A newer search started mid-enrichment must win; the older result is dropped."""
+    controller, service, _downloads, state = _mocked_controller()
+    service.search.return_value = [Video(title="a", url="https://x.test/a")]
+
+    def bump(_video):
+        controller._search_epoch += 1
+
+    controller._apply_thumbnail = bump
+
+    controller._perform_search("query", 0)
+
+    state.set_search_results.assert_not_called()
+    assert state.set_state.call_args.args[0] is AppState.IDLE
+
+
+def test_an_empty_url_search_does_nothing():
+    controller, service, _downloads, state = _mocked_controller()
+
+    controller.search_url("")
+
+    service.get_metadata.assert_not_called()
+    state.set_state.assert_not_called()
+
+
+def test_a_url_search_that_fails_after_being_superseded_is_dropped():
+    controller, service, _downloads, state = _mocked_controller()
+
+    def bump_then_fail(_url):
+        controller._search_epoch += 1
+        raise RuntimeError("boom")
+
+    service.get_metadata.side_effect = bump_then_fail
+
+    controller._perform_search_url("https://x.test/v", 0)
+
+    state.set_error.assert_not_called()
+
+
+def test_search_library_returns_the_matching_history_entries():
+    entries = [
+        HistoryEntry(
+            title="Song",
+            url="https://x.test/a",
+            uploader="U",
+            file_format="mp3",
+            output_path="/out/a.mp3",
+            downloaded_at="2026-01-01T00:00:00",
+        )
+    ]
+    store = Mock()
+    store.search_history.return_value = entries
+    controller, *_ = _mocked_controller(library_store=store)
+
+    assert controller.search_library("Song") == entries
+    store.search_history.assert_called_once_with("Song")
+
+
+def _history_entry(tmp_path, name, size, duration=180, stamp="2026-01-01T00:00:00"):
+    return HistoryEntry(
+        title=name,
+        url=f"https://x.test/{name}",
+        uploader="U",
+        file_format="mp3",
+        output_path=str(tmp_path / f"{name}.mp3"),
+        downloaded_at=stamp,
+        duration=duration,
+        file_size_bytes=size,
+    )
+
+
+def test_find_duplicates_groups_the_history_by_size_and_duration(tmp_path):
+    store = Mock()
+    store.history.return_value = [
+        _history_entry(tmp_path, "a", 500, stamp="2026-01-02T00:00:00"),
+        _history_entry(tmp_path, "b", 500),
+        _history_entry(tmp_path, "c", 900),
+    ]
+    controller, *_ = _mocked_controller(library_store=store)
+
+    groups = controller.find_duplicates()
+
+    assert [group.keep.title for group in groups] == ["a"]
+    assert [extra.title for extra in groups[0].extras] == ["b"]
+
+
+def test_deleting_a_duplicate_removes_the_file_and_the_history_row(tmp_path):
+    from youmudow.domain.duplicates import DuplicateGroup
+
+    keep = _history_entry(tmp_path, "keep", 500, stamp="2026-01-02T00:00:00")
+    extra = _history_entry(tmp_path, "extra", 500)
+    Path(extra.output_path).write_bytes(b"12345")
+    store = Mock()
+    controller, *_ = _mocked_controller(library_store=store)
+
+    deleted, freed = controller.delete_duplicates([DuplicateGroup(keep=keep, extras=(extra,))])
+
+    assert (deleted, freed) == (1, 500)
+    assert not Path(extra.output_path).exists()
+    store.remove_history.assert_called_once_with(extra)
+
+
+class _VanishingFile:
+    """A path that claims to exist but cannot be measured."""
+
+    def is_file(self) -> bool:
+        return True
+
+    def stat(self):
+        raise OSError("the file was removed while the download finished")
+
+    def __str__(self) -> str:
+        return "/out/gone.mp3"
+
+
+def test_a_file_that_vanishes_before_the_history_write_records_zero_bytes():
+    from youmudow.domain.models import DownloadOptions
+
+    history = Mock()
+    controller, _svc, _dl, _state = _mocked_controller(history_service=history)
+    video = Video(
+        title="Song",
+        url="u",
+        status=DownloadStatus.DONE,
+        options=DownloadOptions(file_format="mp3"),
+    )
+    on_complete = controller._download_service.on_complete.call_args.args[0]
+
+    with (
+        patch("youmudow.services.notification_service.notify"),
+        patch.object(controller, "_resolve_history_path", return_value=_VanishingFile()),
+    ):
+        on_complete(video)
+
+    assert history.add.call_args.kwargs["file_size_bytes"] == 0
+    assert history.add.call_args.kwargs["output_path"] == "/out/gone.mp3"

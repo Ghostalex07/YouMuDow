@@ -159,7 +159,8 @@ class LibraryStore:
                     )
                     continue
                 raise LibraryError(f"could not open the library: {exc}") from exc
-        raise AssertionError("unreachable")
+        # Both attempts above either return or raise, so this is unreachable.
+        raise AssertionError("unreachable")  # pragma: no cover - defensive
 
     def close(self) -> None:
         with self._lock:
@@ -247,6 +248,13 @@ class LibraryStore:
         with self._lock:
             self._conn.execute("DELETE FROM downloads")
             self._conn.commit()
+
+    def remove_history_url(self, url: str) -> int:
+        """Delete every history row for a URL. Returns how many rows went."""
+        with self._lock:
+            cursor = self._conn.execute("DELETE FROM downloads WHERE url = ?", (url,))
+            self._conn.commit()
+        return cursor.rowcount or 0
 
     # -- statistics and integrity ----------------------------------------
 

@@ -72,9 +72,7 @@ class TrayIcon:
                 pystray.MenuItem("Start downloads", lambda: self._on_start_queue()),
             ]
             if self._on_toggle_pause is not None:
-                entries.append(
-                    pystray.MenuItem("Pause or resume", lambda: self._on_toggle_pause())
-                )
+                entries.append(pystray.MenuItem("Pause or resume", lambda: self._on_toggle_pause()))
             if self._on_open_folder is not None:
                 entries.append(
                     pystray.MenuItem("Open downloads folder", lambda: self._on_open_folder())

@@ -1884,3 +1884,339 @@ def test_restoring_without_a_file_or_store_returns_zero(tmp_path):
     service = DownloadService(adapter=Mock(), default_output_path=tmp_path, queue_file=None)
 
     assert service.restore_queue() == 0
+
+
+# --- Statement coverage of the lifecycle and dispatch corners ---------------
+
+
+def _wait_until(predicate, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_flushing_a_dirty_queue_without_a_sink_keeps_the_change_pending(tmp_path):
+    """Nothing to write to: the dirty flag must stay set for a later flush."""
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    service._queue.add(Video(title="a", url="https://x.test/a"))
+    with service._persist_lock:
+        service._persist_dirty = True
+
+    service.flush_queue()
+
+    assert service._persist_dirty is True
+
+
+def test_start_joins_a_queue_thread_left_behind_by_an_abnormal_stop(tmp_path):
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    abandoned = threading.Thread(target=lambda: time.sleep(0.2))
+    abandoned.start()
+    service._queue_thread = abandoned
+
+    service.start()
+    try:
+        assert not abandoned.is_alive(), "the stale dispatcher must be joined before a new one"
+    finally:
+        service.stop()
+
+
+class _SelfStoppingWorker(threading.Thread):
+    """A worker thread that calls ``stop()`` on its own service."""
+
+    worker_id = 0
+
+    def __init__(self, service, errors):
+        super().__init__(daemon=True)
+        self._service = service
+        self._errors = errors
+
+    def run(self):
+        try:
+            self._service.stop(timeout=0.2)
+        except RuntimeError as exc:  # pragma: no cover - only on a regression
+            self._errors.append(exc)
+
+    def cancel(self):
+        pass
+
+    def stop(self):
+        pass
+
+
+def test_stop_called_from_a_worker_thread_does_not_join_itself(tmp_path):
+    """A callback may call stop() from the worker's own thread; joining itself would raise."""
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    service._run_event.set()
+    errors = []
+    worker = _SelfStoppingWorker(service, errors)
+    service._workers.append(worker)
+
+    worker.start()
+    worker.join(5)
+
+    assert errors == []
+    assert service.is_running is False
+    assert service._workers == []
+
+
+class _RecordingWorker:
+    """Minimal worker double: records the calls stop() makes on it."""
+
+    def __init__(self, worker_id=0, on_join=None):
+        self.worker_id = worker_id
+        self.stopped = False
+        self.joins = []
+        self._on_join = on_join
+
+    def cancel(self):
+        pass
+
+    def stop(self):
+        self.stopped = True
+
+    def join(self, timeout=None):
+        self.joins.append(timeout)
+        if self._on_join is not None:
+            callback, self._on_join = self._on_join, None
+            callback()
+
+    def is_alive(self):
+        return False
+
+
+def test_stop_shuts_down_workers_spawned_by_a_racing_start(tmp_path):
+    """A worker added while stop() is joining must not be left orphaned."""
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    service._run_event.set()
+    spawned = _RecordingWorker(worker_id=1)
+    joined = _RecordingWorker(worker_id=0, on_join=lambda: service._workers.append(spawned))
+    service._workers.append(joined)
+
+    service.stop(timeout=0.2)
+
+    assert spawned.stopped is True
+    assert spawned.joins, "the stray worker must be joined, not just signalled"
+    assert service._workers == []
+
+
+def test_stop_does_not_requeue_an_interrupted_video_that_is_already_waiting(tmp_path):
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    service._run_event.set()
+    queued = Video(title="a", url="https://x.test/a")
+    service._queue.add(queued)
+    service._active_downloads[0] = Video(
+        title="a", url="https://x.test/a", status=DownloadStatus.DOWNLOADING
+    )
+
+    service.stop(timeout=0.1)
+
+    assert service.queue_size == 1
+    assert service.queued_videos()[0] is queued
+
+
+def test_stop_reports_a_dispatcher_that_will_not_exit(tmp_path, caplog):
+    import logging
+
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    service._run_event.set()
+    release = threading.Event()
+    stubborn = threading.Thread(target=release.wait)
+    stubborn.start()
+    service._queue_thread = stubborn
+
+    try:
+        with caplog.at_level(logging.ERROR, logger="youmudow.services.download_service"):
+            service.stop(timeout=0.6)
+    finally:
+        release.set()
+        stubborn.join(2)
+
+    assert "Queue thread still alive" in caplog.text
+
+
+class _StoppingWorker:
+    """Reports itself idle while clearing the run flag, like a stop landing now."""
+
+    worker_id = 0
+
+    def __init__(self, service):
+        self._service = service
+        self.submitted = []
+
+    @property
+    def is_busy(self):
+        self._service._run_event.clear()
+        return False
+
+    def submit(self, video):
+        self.submitted.append(video)
+        return True
+
+
+def test_a_stop_that_lands_before_dispatch_does_not_start_the_video(tmp_path):
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    service._run_event.set()
+    worker = _StoppingWorker(service)
+    service._workers.append(worker)
+    video = Video(title="a", url="https://x.test/a")
+    service._queue.add(video)
+
+    service._process_queue()
+
+    assert worker.submitted == []
+    assert service.queued_videos() == [video]
+
+
+class _EventThatStopsTheService:
+    """Queue-event double whose wait ends the dispatch loop."""
+
+    def __init__(self, service):
+        self._service = service
+        self.waits = 0
+
+    def wait(self, timeout=None):
+        self.waits += 1
+        self._service._run_event.clear()
+        return False
+
+    def set(self):
+        pass
+
+    def clear(self):
+        pass
+
+    def is_set(self):
+        return False
+
+
+def test_the_dispatcher_waits_while_the_concurrency_limit_is_reached(tmp_path):
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path, max_concurrent=1)
+    service._run_event.set()
+    service._active_downloads[0] = Video(title="busy", url="https://x.test/busy")
+    worker = Mock(worker_id=1, is_busy=False)
+    service._workers.append(worker)
+    queued = Video(title="b", url="https://x.test/b")
+    service._queue.add(queued)
+    event = _EventThatStopsTheService(service)
+    service._queue_event = event
+
+    service._process_queue()
+
+    assert event.waits == 1
+    assert worker.submit.call_count == 0
+    assert service.queued_videos() == [queued]
+
+
+class _ShrinkingPool(list):
+    """A worker list that reports its only member as gone on the first check."""
+
+    def __init__(self, items):
+        super().__init__(items)
+        self.checks = 0
+
+    def __contains__(self, item):
+        self.checks += 1
+        return self.checks > 1
+
+
+def test_a_worker_that_left_the_pool_gets_no_video_and_the_next_pass_dispatches(tmp_path):
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    service._run_event.set()
+    worker = Mock(worker_id=0, is_busy=False)
+
+    def submit(_video):
+        # One dispatch is all this test needs: end the loop from inside it.
+        service._run_event.clear()
+        return True
+
+    worker.submit.side_effect = submit
+    service._workers = _ShrinkingPool([worker])
+    video = Video(title="a", url="https://x.test/a")
+    service._queue.add(video)
+
+    service._process_queue()
+
+    assert worker.submit.call_count == 1
+    assert worker.submit.call_args.args[0] is video
+    assert service._active_downloads == {0: video}
+
+
+class _QueueThatLosesItsItem:
+    """``is_empty`` lies: the entry is gone by the time ``get`` runs."""
+
+    def __init__(self, service):
+        self._service = service
+
+    def is_empty(self):
+        return False
+
+    def get(self):
+        self._service._run_event.clear()
+
+
+def test_a_video_that_disappears_before_dispatch_is_skipped(tmp_path):
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    service._run_event.set()
+    worker = Mock(worker_id=0, is_busy=False)
+    service._workers.append(worker)
+    service._queue = _QueueThatLosesItsItem(service)
+
+    service._process_queue()
+
+    worker.submit.assert_not_called()
+    assert service._active_downloads == {}
+
+
+def test_sealing_gives_up_on_a_callback_that_never_returns(tmp_path, caplog):
+    """Closing must be bounded: a stuck callback cannot hang the shutdown."""
+    import logging
+
+    service = DownloadService(adapter=Mock(), default_output_path=tmp_path)
+    started, release = threading.Event(), threading.Event()
+
+    def stuck(_event):
+        started.set()
+        release.wait(5)
+
+    service.on_event(stuck)
+    emitter = threading.Thread(
+        target=service._emit_event,
+        args=(DownloadEvent(type=DownloadEventType.PROGRESS, video=Video(title="v", url="u")),),
+    )
+    emitter.start()
+    assert started.wait(2)
+
+    try:
+        with caplog.at_level(logging.ERROR, logger="youmudow.services.download_service"):
+            service._seal_events(timeout=0.1)
+    finally:
+        release.set()
+        emitter.join(2)
+
+    assert "Event callbacks still running" in caplog.text
+    assert service._accept_events is False
+
+
+def test_a_worker_woken_without_a_video_keeps_waiting(tmp_path):
+    """A spurious wake-up must not crash or download anything."""
+    adapter = Mock()
+    worker = DownloadWorker(
+        worker_id=0,
+        adapter=adapter,
+        output_path_getter=lambda: tmp_path,
+        progress_callback=Mock(),
+    )
+    worker.start()
+    try:
+        worker._ready.set()
+        assert _wait_until(lambda: not worker._ready.is_set()), "the worker never woke up"
+        assert worker.is_busy is False
+    finally:
+        worker.stop()
+        worker.join(2)
+
+    assert not worker.is_alive()
+    adapter.download.assert_not_called()
