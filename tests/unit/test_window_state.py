@@ -138,3 +138,15 @@ def test_an_idle_start_does_not_notify(monkeypatch):
     WindowState(_window()).apply(_finished_snapshot())
 
     assert calls == []
+
+
+def test_an_empty_finish_is_not_announced(monkeypatch):
+    from youmudow.ui import window_state
+
+    calls = []
+    monkeypatch.setattr(window_state, "notify", lambda title, message: calls.append(title))
+    state = window_state.WindowState(_window())
+    state.apply(_snap(state=AppState.DOWNLOADING, active=[_active_video()]))
+    state.apply(_snap(state=AppState.IDLE))
+
+    assert calls == []

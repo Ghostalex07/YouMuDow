@@ -155,3 +155,58 @@ class TestProfileListing:
     def test_the_fallback_is_none_when_no_browser_exists(self, monkeypatch):
         monkeypatch.setattr(browser_profiles, "check_browser_profile", lambda _browser: (False, []))
         assert get_fallback_browser() is None
+
+
+class TestHermeticBranches:
+    def test_firefox_profiles_are_listed_from_the_folder(self, monkeypatch, tmp_path):
+        profile = tmp_path / "abc.default"
+        profile.mkdir()
+        hidden = tmp_path / ".hidden"
+        hidden.mkdir()
+        (tmp_path / "notes.txt").write_text("x", encoding="utf-8")
+        monkeypatch.setattr(
+            browser_profiles,
+            "_get_browser_profile_paths",
+            lambda: {"firefox": [str(tmp_path)]},
+        )
+
+        names = [p.name for p in get_all_browser_profiles()["firefox"]]
+
+        assert names == ["abc.default"]
+
+    def test_an_existing_profile_answers_true(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(
+            browser_profiles,
+            "_get_browser_profile_paths",
+            lambda: {"chrome": [str(tmp_path)]},
+        )
+
+        exists, message = check_browser_profile("chrome")
+
+        assert exists is True
+        assert message == str(tmp_path)
+
+    def test_a_missing_profile_lists_the_available_browsers(self, monkeypatch, tmp_path):
+        def isdir(path):
+            return path == str(tmp_path)
+
+        monkeypatch.setattr(
+            browser_profiles,
+            "_get_browser_profile_paths",
+            lambda: {"firefox": ["/nowhere"], "chrome": [str(tmp_path)]},
+        )
+        monkeypatch.setattr(browser_profiles.os.path, "isdir", isdir)
+
+        exists, message = check_browser_profile("firefox")
+
+        assert exists is False
+        assert "Available: chrome" in message
+
+    def test_the_fallback_returns_the_first_installed_browser(self, monkeypatch):
+        monkeypatch.setattr(
+            browser_profiles,
+            "check_browser_profile",
+            lambda browser: (browser == "chrome", ""),
+        )
+
+        assert get_fallback_browser() == "chrome"
