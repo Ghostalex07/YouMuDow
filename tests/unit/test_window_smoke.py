@@ -99,10 +99,15 @@ class TestMainWindowBuild:
 
         window._root.deiconify()
         window._root.update()
-        search_bar.search_entry.focus_force()
-        window._root.update()
-        window._root.event_generate("<Control-n>", when="now")
-        window._root.update()
+        # X11 needs a couple of idle cycles before a synthetic key event
+        # reaches the window binding, so retry instead of racing it.
+        for _ in range(10):
+            search_bar.search_entry.focus_force()
+            window._root.update()
+            window._root.event_generate("<Control-n>", when="now")
+            window._root.update()
+            if not search_bar.search_entry.history_is_open():
+                break
 
         assert not search_bar.search_entry.history_is_open()
         assert search_bar.get_query() == ""

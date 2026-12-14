@@ -1,5 +1,6 @@
 """Tests for the yt-dlp updater service."""
 
+import threading
 import time
 from unittest.mock import Mock, patch
 
@@ -37,17 +38,16 @@ class TestUpdateYtdlp:
         result = Mock()
         result.returncode = 0
         on_success = Mock()
+        on_success_done = threading.Event()
+        on_success.side_effect = lambda *_a, **_k: on_success_done.set()
         on_error = Mock()
         with (
             patch("youmudow.services.updater_service.run_capture", return_value=result),
             patch("youmudow.services.updater_service.get_ytdlp_version", return_value="2026.4.1"),
         ):
             update_ytdlp(on_success, on_error)
-            import time
 
-            deadline = time.time() + 3
-            while on_success.call_count == 0 and time.time() < deadline:
-                time.sleep(0.01)
+            assert on_success_done.wait(3), "the callback never fired"
         on_success.assert_called_once_with("2026.4.1")
         on_error.assert_not_called()
 
@@ -56,15 +56,14 @@ class TestUpdateYtdlp:
 
         on_success = Mock()
         on_error = Mock()
+        on_error_done = threading.Event()
+        on_error.side_effect = lambda *_a, **_k: on_error_done.set()
         with patch(
             "youmudow.services.updater_service.run_capture", side_effect=FileNotFoundError("yt-dlp")
         ):
             update_ytdlp(on_success, on_error)
-            import time
 
-            deadline = time.time() + 3
-            while on_error.call_count == 0 and time.time() < deadline:
-                time.sleep(0.01)
+            assert on_error_done.wait(3), "the callback never fired"
         on_success.assert_not_called()
         on_error.assert_called_once()
 
@@ -75,6 +74,8 @@ class TestUpdateYtdlp:
         pip_result.returncode = 0
         pip_result.stderr = ""
         on_success = Mock()
+        on_success_done = threading.Event()
+        on_success.side_effect = lambda *_a, **_k: on_success_done.set()
         on_error = Mock()
         with (
             patch(
@@ -84,11 +85,8 @@ class TestUpdateYtdlp:
             patch("youmudow.services.updater_service.get_ytdlp_version", return_value="2026.4.1"),
         ):
             update_ytdlp(on_success, on_error)
-            import time
 
-            deadline = time.time() + 3
-            while on_success.call_count == 0 and time.time() < deadline:
-                time.sleep(0.01)
+            assert on_success_done.wait(3), "the callback never fired"
         on_success.assert_called_once_with("2026.4.1")
         on_error.assert_not_called()
 
@@ -97,16 +95,15 @@ class TestUpdateYtdlp:
 
         on_success = Mock()
         on_error = Mock()
+        on_error_done = threading.Event()
+        on_error.side_effect = lambda *_a, **_k: on_error_done.set()
         with patch(
             "youmudow.services.updater_service.run_capture",
             side_effect=[FileNotFoundError("yt-dlp"), FileNotFoundError("no pip either")],
         ):
             update_ytdlp(on_success, on_error)
-            import time
 
-            deadline = time.time() + 3
-            while on_error.call_count == 0 and time.time() < deadline:
-                time.sleep(0.01)
+            assert on_error_done.wait(3), "the callback never fired"
         on_success.assert_not_called()
         on_error.assert_called_once()
         message = on_error.call_args[0][0]
@@ -126,15 +123,14 @@ class TestUpdateYtdlp:
         pip_result.stderr = "no matching distribution"
         on_success = Mock()
         on_error = Mock()
+        on_error_done = threading.Event()
+        on_error.side_effect = lambda *_a, **_k: on_error_done.set()
         with patch(
             "youmudow.services.updater_service.run_capture", side_effect=[binary_result, pip_result]
         ):
             update_ytdlp(on_success, on_error)
-            import time
 
-            deadline = time.time() + 3
-            while on_error.call_count == 0 and time.time() < deadline:
-                time.sleep(0.01)
+            assert on_error_done.wait(3), "the callback never fired"
         on_success.assert_not_called()
         on_error.assert_called_once()
         message = on_error.call_args[0][0]
@@ -150,6 +146,8 @@ class TestUpdateYtdlp:
         pip_result = Mock()
         pip_result.returncode = 0
         on_success = Mock()
+        on_success_done = threading.Event()
+        on_success.side_effect = lambda *_a, **_k: on_success_done.set()
         on_error = Mock()
         with (
             patch(
@@ -159,11 +157,8 @@ class TestUpdateYtdlp:
             patch("youmudow.services.updater_service.get_ytdlp_version", return_value="2026.4.1"),
         ):
             update_ytdlp(on_success, on_error)
-            import time
 
-            deadline = time.time() + 3
-            while on_success.call_count == 0 and time.time() < deadline:
-                time.sleep(0.01)
+            assert on_success_done.wait(3), "the callback never fired"
         on_success.assert_called_once_with("2026.4.1")
         on_error.assert_not_called()
 

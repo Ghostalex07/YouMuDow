@@ -112,7 +112,7 @@ class WindowState:
                 if not current.startswith(("Downloaded:", "Error:", "Failed:")):
                     w._set_status(t("Ready"))
             else:
-                w._set_status(snapshot.state.name)
+                w._set_status(snapshot.state.name)  # pragma: no cover - only IDLE reaches else
             if not snapshot.active_downloads and status_bar is not None:
                 status_bar.progress_var.set(0)
                 status_bar.set_progress_color(_c("border"))

@@ -448,7 +448,7 @@ class MainWindow(WindowLayoutMixin, WindowCommandsMixin, MainWindowProtocol):
     def _on_tab_changed(self, event: tk.Event | None = None) -> None:
         notebook = getattr(self, "_notebook", None)
         if notebook is None:
-            return
+            return  # pragma: no cover - _notebook raises instead of returning None
         current = notebook.index(notebook.select())
         if current == 1:
             history_panel = self._ensure_history_panel()
@@ -523,7 +523,7 @@ class MainWindow(WindowLayoutMixin, WindowCommandsMixin, MainWindowProtocol):
             return
         notebook = self._notebook
         if notebook is None:
-            return
+            return  # pragma: no cover - _notebook raises instead of returning None
         notebook.select(index)
         self._on_tab_changed()
 

@@ -1,6 +1,6 @@
 """Tests for the yt-dlp environment service."""
 
-import time
+import threading
 from unittest.mock import Mock, patch
 
 
@@ -116,12 +116,12 @@ class TestInstallEjsScripts:
         result = Mock()
         result.returncode = 0
         on_success = Mock()
+        on_success_done = threading.Event()
+        on_success.side_effect = lambda *_a, **_k: on_success_done.set()
         on_error = Mock()
         with patch("youmudow.services.environment_service.run_capture", return_value=result):
             install_ejs_scripts(on_success, on_error)
-            deadline = time.time() + 3
-            while on_success.call_count == 0 and time.time() < deadline:
-                time.sleep(0.01)
+            assert on_success_done.wait(3), "the callback never fired"
         on_success.assert_called_once()
         on_error.assert_not_called()
 
@@ -133,11 +133,11 @@ class TestInstallEjsScripts:
         result.stderr = "pip failed"
         on_success = Mock()
         on_error = Mock()
+        on_error_done = threading.Event()
+        on_error.side_effect = lambda *_a, **_k: on_error_done.set()
         with patch("youmudow.services.environment_service.run_capture", return_value=result):
             install_ejs_scripts(on_success, on_error)
-            deadline = time.time() + 3
-            while on_error.call_count == 0 and time.time() < deadline:
-                time.sleep(0.01)
+            assert on_error_done.wait(3), "the callback never fired"
         on_success.assert_not_called()
         on_error.assert_called_once()
         assert "pip failed" in on_error.call_args[0][0]
@@ -147,13 +147,13 @@ class TestInstallEjsScripts:
 
         on_success = Mock()
         on_error = Mock()
+        on_error_done = threading.Event()
+        on_error.side_effect = lambda *_a, **_k: on_error_done.set()
         with patch(
             "youmudow.services.environment_service.run_capture", side_effect=OSError("boom")
         ):
             install_ejs_scripts(on_success, on_error)
-            deadline = time.time() + 3
-            while on_error.call_count == 0 and time.time() < deadline:
-                time.sleep(0.01)
+            assert on_error_done.wait(3), "the callback never fired"
         on_success.assert_not_called()
         on_error.assert_called_once()
 
@@ -165,15 +165,15 @@ class TestRepairYoutubeEnvironment:
         result = Mock()
         result.returncode = 0
         on_success = Mock()
+        on_success_done = threading.Event()
+        on_success.side_effect = lambda *_a, **_k: on_success_done.set()
         on_error = Mock()
         with (
             patch("youmudow.services.environment_service.run_capture", return_value=result),
             patch("youmudow.services.environment_service.clear_ytdlp_cache", return_value=True),
         ):
             repair_youtube_environment(on_success, on_error)
-            deadline = time.time() + 3
-            while on_success.call_count == 0 and time.time() < deadline:
-                time.sleep(0.01)
+            assert on_success_done.wait(3), "the callback never fired"
         on_success.assert_called_once()
         assert "cache cleared" in on_success.call_args[0][0]
         on_error.assert_not_called()
@@ -186,11 +186,11 @@ class TestRepairYoutubeEnvironment:
         result.stderr = "nope"
         on_success = Mock()
         on_error = Mock()
+        on_error_done = threading.Event()
+        on_error.side_effect = lambda *_a, **_k: on_error_done.set()
         with patch("youmudow.services.environment_service.run_capture", return_value=result):
             repair_youtube_environment(on_success, on_error)
-            deadline = time.time() + 3
-            while on_error.call_count == 0 and time.time() < deadline:
-                time.sleep(0.01)
+            assert on_error_done.wait(3), "the callback never fired"
         on_success.assert_not_called()
         on_error.assert_called_once()
 
