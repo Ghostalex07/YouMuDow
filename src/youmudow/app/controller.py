@@ -6,7 +6,7 @@ Handles user actions and state management.
 
 import logging
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -438,9 +438,14 @@ class AppController:
             return []
         return find_duplicate_groups(self._library_store.history())
 
-    def delete_duplicates(self, groups) -> tuple[int, int]:
+    def delete_duplicates(
+        self,
+        groups,
+        *,
+        on_warning: Callable[[str], None] | None = None,
+    ) -> tuple[int, int]:
         """Delete the extra copies of each group; returns (deleted, bytes)."""
-        return delete_duplicate_files(groups, self._library_store)
+        return delete_duplicate_files(groups, self._library_store, on_warning=on_warning)
 
     def requeue_failed(self) -> int:
         """Send every failed download back to the queue, fresh and unmarked."""

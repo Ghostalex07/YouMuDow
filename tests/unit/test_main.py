@@ -96,3 +96,9 @@ def test_running_the_package_with_dash_m_calls_main(monkeypatch):
 
     assert called == [1]
     assert info.value.code == 0
+
+
+def test_the_gui_script_propagates_main_exit_code():
+    source = Path(main_module.__file__).read_text(encoding="utf-8")
+    assert 'if __name__ == "__main__":' in source
+    assert "sys.exit(main())" in source

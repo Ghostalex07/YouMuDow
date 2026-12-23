@@ -346,12 +346,14 @@ class _Handler(BaseHTTPRequestHandler):
             output_root = Path(self.server.config.snapshot()["output_path"]).expanduser().resolve()
         deleted = 0
         freed = 0
+        warnings: list[str] = []
         if do_delete:
             deleted, freed = delete_duplicate_files(
                 groups,
                 store,
                 output_root=output_root,
                 restrict_to_output_root=True,
+                on_warning=warnings.append,
             )
         payload: dict[str, object] = {
             "groups": [
@@ -366,6 +368,7 @@ class _Handler(BaseHTTPRequestHandler):
         if do_delete:
             payload["deleted"] = deleted
             payload["freed_bytes"] = freed
+            payload["warnings"] = warnings
         self._respond(HTTPStatus.OK, payload)
 
     def _settings(self, method: str) -> None:

@@ -1121,3 +1121,24 @@ def test_duplicates_without_a_server_configuration_have_no_deletion_root(tmp_pat
         httpd.server_close()
         service.stop()
         store.close()
+
+
+def test_duplicates_delete_reports_warnings_for_kept_files(server):
+    base, _service, store, config, folder = server
+    config.set("output_path", str(folder))
+    config.save()
+    keep_a = _seed(store, folder, "keep-a.mp3", 100, 30, "2026-12-02T10:00:00+00:00")
+    extra_a = _seed(store, folder, "extra-a.mp3", 100, 30, "2026-12-01T10:00:00+00:00")
+    keep_a.write_bytes(b"k" * 100)
+    extra_a.write_bytes(b"x" * 100)
+    keep_b = _seed(store, folder, "keep-b.mp3", 200, 40, "2026-12-04T10:00:00+00:00")
+    extra_b = _seed(store, folder, "extra-b.mp3", 200, 40, "2026-12-03T10:00:00+00:00")
+    keep_b.unlink()
+
+    status, payload = call(base, "POST", "/api/library/duplicates", {"delete": True})
+
+    assert status == 200
+    assert payload["deleted"] == 0
+    assert extra_a.exists() and extra_b.exists()
+    assert any("content differs" in warning for warning in payload["warnings"])
+    assert any("kept copy is missing" in warning for warning in payload["warnings"])

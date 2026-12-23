@@ -8,7 +8,7 @@ import pytest
 
 from youmudow.domain.duplicates import DuplicateGroup
 from youmudow.domain.models import HistoryEntry
-from youmudow.services.duplicate_cleanup import delete_duplicate_files
+from youmudow.services.duplicate_cleanup import _file_identity, delete_duplicate_files
 from youmudow.services.library_store import LibraryStore
 
 
@@ -305,3 +305,58 @@ def test_the_same_path_without_a_store_does_nothing(tmp_path):
     assert (deleted, freed) == (0, 0)
     assert path.exists()
     assert not store.remove_history.called
+
+
+@pytest.mark.skipif(os.name == "nt", reason="creating symlinks needs extra privileges")
+def test_two_symlinks_to_the_same_file_are_removed_and_counted_once(tmp_path):
+    keep_path = tmp_path / "keep.mp3"
+    keep_path.write_bytes(b"same")
+    target = tmp_path / "target.mp3"
+    target.write_bytes(b"same")
+    first = tmp_path / "first.mp3"
+    second = tmp_path / "second.mp3"
+    first.symlink_to(target)
+    second.symlink_to(target)
+    keep = _entry("https://x.test/keep", keep_path, "2026-02-01T00:00:00")
+    extra_a = _entry("https://x.test/a", first, "2026-01-01T00:00:00", size=4)
+    extra_b = _entry("https://x.test/b", second, "2026-01-02T00:00:00", size=4)
+    store = _store(tmp_path, keep, extra_a, extra_b)
+
+    deleted, freed = delete_duplicate_files(
+        [DuplicateGroup(keep=keep, extras=(extra_a, extra_b))], store
+    )
+
+    assert (deleted, freed) == (1, 4)
+    assert target.exists()
+    assert not first.is_symlink()
+    assert not second.is_symlink()
+    assert [entry.url for entry in store.history()] == ["https://x.test/keep"]
+    store.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="hard links need extra privileges")
+def test_two_hard_links_to_the_same_file_are_removed_and_counted_once(tmp_path):
+    keep_path = tmp_path / "keep.mp3"
+    keep_path.write_bytes(b"same")
+    first = tmp_path / "first.mp3"
+    first.write_bytes(b"same")
+    second = tmp_path / "second.mp3"
+    os.link(first, second)
+    keep = _entry("https://x.test/keep", keep_path, "2026-02-01T00:00:00")
+    extra_a = _entry("https://x.test/a", first, "2026-01-01T00:00:00", size=4)
+    extra_b = _entry("https://x.test/b", second, "2026-01-02T00:00:00", size=4)
+    store = _store(tmp_path, keep, extra_a, extra_b)
+
+    deleted, freed = delete_duplicate_files(
+        [DuplicateGroup(keep=keep, extras=(extra_a, extra_b))], store
+    )
+
+    assert (deleted, freed) == (1, 4)
+    assert not first.exists()
+    assert not second.exists()
+    assert [entry.url for entry in store.history()] == ["https://x.test/keep"]
+    store.close()
+
+
+def test_an_unreadable_file_has_no_identity(tmp_path):
+    assert _file_identity(tmp_path / "missing.mp3") is None

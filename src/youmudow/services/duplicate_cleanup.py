@@ -38,6 +38,14 @@ def _same_file(left: Path, right: Path) -> bool:
         return False
 
 
+def _file_identity(path: Path) -> tuple[int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return (stat.st_dev, stat.st_ino)
+
+
 def delete_duplicate_files(
     groups: Iterable[DuplicateGroup],
     store: LibraryStore | None = None,
@@ -53,12 +61,15 @@ def delete_duplicate_files(
     or hardlink) never causes an unlink: only its surplus history row is
     removed and it adds nothing to the freed space. Before deleting, the two
     files are compared by content hash, because equal size and duration do not
-    guarantee identical bytes. With ``restrict_to_output_root``, extras whose
+    guarantee identical bytes. Several extras that are hardlinks or symlinks
+    to one physical file are unlinked by path but count as one deleted file
+    and free its bytes once. With ``restrict_to_output_root``, extras whose
     resolved path is outside ``output_root`` are refused.
     """
     warn = on_warning if on_warning is not None else logger.warning
     deleted = 0
     freed = 0
+    freed_files: set[tuple[int, int]] = set()
     for group in groups:
         keep_path = Path(group.keep.output_path)
         if not keep_path.exists():
@@ -96,6 +107,7 @@ def delete_duplicate_files(
             if extra_digest != keep_digest:
                 warn(f"Refusing to delete {extra_path}: its content differs from {keep_path}")
                 continue
+            identity = _file_identity(extra_path)
             try:
                 extra_path.unlink()
             except OSError as exc:
@@ -103,6 +115,10 @@ def delete_duplicate_files(
                 continue
             if store is not None:
                 store.remove_history(entry)
+            if identity is not None and identity in freed_files:
+                continue
+            if identity is not None:
+                freed_files.add(identity)
             deleted += 1
             freed += entry.file_size_bytes
     return deleted, freed

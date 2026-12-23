@@ -1,6 +1,7 @@
 """Main entry point for YouMuDow application."""
 
 import logging
+import sys
 
 from youmudow.app.config import CONFIG_DIR, AppConfig
 from youmudow.app.instance_lock import InstanceBusy, InstanceLock
@@ -46,4 +47,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":  # pragma: no cover - process entry point
-    raise SystemExit(main())
+    sys.exit(main())
