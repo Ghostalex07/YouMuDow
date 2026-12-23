@@ -228,11 +228,17 @@ def test_a_failing_pip_process_reports_the_error(monkeypatch):
     monkeypatch.setattr(
         env, "run_capture", lambda *a, **k: (_ for _ in ()).throw(OSError("no pip"))
     )
+    done = threading.Event()
     errors = []
 
-    env.repair_youtube_environment(lambda message: None, errors.append)
+    def fail(message: str) -> None:
+        errors.append(message)
+        done.set()
 
-    assert errors and "no pip" in errors[0]
+    env.repair_youtube_environment(lambda message: None, fail)
+
+    assert done.wait(3), "the repair callback never ran"
+    assert "no pip" in errors[0]
 
 
 class TestFrozenBuild:
