@@ -131,8 +131,12 @@ jobs:
         run: xvfb-run -a pytest tests/ --cov=youmudow --cov-report=term-missing --tb=short
 
   lockfile:
-    name: Hashed lockfile
-    runs-on: ubuntu-latest
+    name: Hashed lockfile (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v5
 
