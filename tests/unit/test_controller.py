@@ -1036,6 +1036,7 @@ def test_deleting_a_duplicate_removes_the_file_and_the_history_row(tmp_path):
 
     keep = _history_entry(tmp_path, "keep", 500, stamp="2026-01-02T00:00:00")
     extra = _history_entry(tmp_path, "extra", 500)
+    Path(keep.output_path).write_bytes(b"12345")
     Path(extra.output_path).write_bytes(b"12345")
     store = Mock()
     controller, *_ = _mocked_controller(library_store=store)

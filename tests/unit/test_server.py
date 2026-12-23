@@ -482,8 +482,8 @@ def test_duplicate_cleanup_refuses_to_delete_outside_the_output_folder(server):
     output_dir.mkdir()
     inside = output_dir / "inside.mp3"
     outside = folder / "outside.mp3"
-    inside.write_bytes(b"inside")
-    outside.write_bytes(b"outside")
+    inside.write_bytes(b"dup123")
+    outside.write_bytes(b"dup123")
     config.set("output_path", str(output_dir))
     config.save()
 

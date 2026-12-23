@@ -32,6 +32,7 @@ from youmudow.domain.validators import (
 )
 from youmudow.services.download_events import DownloadEvent
 from youmudow.services.download_service import DownloadService
+from youmudow.services.duplicate_cleanup import delete_duplicate_files
 from youmudow.services.library_store import LibraryStore
 
 MAX_BODY_BYTES = 1 << 20  # 1 MiB: the API takes URLs and settings, never files.
@@ -345,22 +346,13 @@ class _Handler(BaseHTTPRequestHandler):
             output_root = Path(self.server.config.snapshot()["output_path"]).expanduser().resolve()
         deleted = 0
         freed = 0
-        for group in groups:
-            if not do_delete:
-                break
-            for extra in group.extras:
-                target = Path(extra.output_path).expanduser().resolve()
-                if output_root is None or not target.is_relative_to(output_root):
-                    logger.warning("Refusing to delete %s: it is outside the output folder", target)
-                    continue
-                try:
-                    target.unlink(missing_ok=True)
-                except OSError as exc:
-                    logger.warning("Could not delete %s: %s", target, exc)
-                    continue
-                store.remove_history(extra)
-                deleted += 1
-                freed += extra.file_size_bytes
+        if do_delete:
+            deleted, freed = delete_duplicate_files(
+                groups,
+                store,
+                output_root=output_root,
+                restrict_to_output_root=True,
+            )
         payload: dict[str, object] = {
             "groups": [
                 {
