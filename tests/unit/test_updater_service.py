@@ -180,3 +180,24 @@ def test_a_failing_self_update_reports_the_error(monkeypatch):
     while not errors and time.monotonic() < deadline:
         time.sleep(0.01)
     assert errors and "no pip" in errors[0]
+
+
+def test_a_frozen_build_does_not_fall_back_to_pip(monkeypatch):
+    from youmudow.services import updater_service as updater
+
+    monkeypatch.setattr(updater.sys, "frozen", True, raising=False)
+    result = Mock()
+    result.returncode = 1
+    result.stderr = "self update refused"
+    on_success = Mock()
+    on_error = Mock()
+    done = threading.Event()
+    on_error.side_effect = lambda *_a, **_k: done.set()
+    with patch.object(updater, "run_capture", return_value=result) as run:
+        updater.update_ytdlp(on_success, on_error)
+        assert done.wait(3), "the callback never fired"
+    on_success.assert_not_called()
+    assert run.call_count == 1
+    assert run.call_args[0][0] == ["yt-dlp", "-U"]
+    message = on_error.call_args[0][0]
+    assert "pip install" in message and "yt-dlp" in message

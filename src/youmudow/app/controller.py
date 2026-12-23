@@ -6,7 +6,7 @@ Handles user actions and state management.
 
 import logging
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -22,6 +22,7 @@ from youmudow.services.download_service import (
     DownloadProgress,
     DownloadService,
 )
+from youmudow.services.duplicate_cleanup import delete_duplicate_files
 from youmudow.services.folder_scan import ScannedFile, find_orphans, media_files
 from youmudow.services.history_service import HistoryService
 from youmudow.services.library_store import LibraryStats
@@ -437,22 +438,14 @@ class AppController:
             return []
         return find_duplicate_groups(self._library_store.history())
 
-    def delete_duplicates(self, groups) -> tuple[int, int]:
+    def delete_duplicates(
+        self,
+        groups,
+        *,
+        on_warning: Callable[[str], None] | None = None,
+    ) -> tuple[int, int]:
         """Delete the extra copies of each group; returns (deleted, bytes)."""
-        deleted = 0
-        freed = 0
-        for group in groups:
-            for entry in group.extras:
-                try:
-                    Path(entry.output_path).unlink(missing_ok=True)
-                except OSError as exc:
-                    logger.warning("Could not delete %s: %s", entry.output_path, exc)
-                    continue
-                if self._library_store is not None:
-                    self._library_store.remove_history(entry)
-                deleted += 1
-                freed += entry.file_size_bytes
-        return deleted, freed
+        return delete_duplicate_files(groups, self._library_store, on_warning=on_warning)
 
     def requeue_failed(self) -> int:
         """Send every failed download back to the queue, fresh and unmarked."""

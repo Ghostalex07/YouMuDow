@@ -13,6 +13,7 @@ import secrets
 import socket
 import threading
 from collections import deque
+from dataclasses import replace
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -32,6 +33,7 @@ from youmudow.domain.validators import (
 )
 from youmudow.services.download_events import DownloadEvent
 from youmudow.services.download_service import DownloadService
+from youmudow.services.duplicate_cleanup import delete_duplicate_files
 from youmudow.services.library_store import LibraryStore
 
 MAX_BODY_BYTES = 1 << 20  # 1 MiB: the API takes URLs and settings, never files.
@@ -261,6 +263,23 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(f"{prefix}data: {json.dumps(payload)}\n\n".encode())
         self.wfile.flush()
 
+    def _download_options_from_body(
+        self, body: dict[str, object]
+    ) -> tuple[DownloadOptions, str | None]:
+        config = self.server.config
+        options = config.to_download_options() if config is not None else DownloadOptions()
+        fmt = body.get("format")
+        if fmt:
+            if fmt not in SUPPORTED_FORMATS:
+                return options, f"unknown format: {fmt}"
+            options.file_format = str(fmt)
+        quality = body.get("quality")
+        if quality:
+            if quality not in SUPPORTED_QUALITIES:
+                return options, f"unknown quality: {quality}"
+            options.quality = str(quality)
+        return options, None
+
     def _enqueue(self) -> None:
         body = self._read_body()
         if body is None:
@@ -272,17 +291,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._respond(HTTPStatus.BAD_REQUEST, {"error": "unsupported url"})
             return
 
-        options = DownloadOptions()
-        if fmt := body.get("format"):
-            if fmt not in SUPPORTED_FORMATS:
-                self._respond(HTTPStatus.BAD_REQUEST, {"error": f"unknown format: {fmt}"})
-                return
-            options.file_format = str(fmt)
-        if quality := body.get("quality"):
-            if quality not in SUPPORTED_QUALITIES:
-                self._respond(HTTPStatus.BAD_REQUEST, {"error": f"unknown quality: {quality}"})
-                return
-            options.quality = str(quality)
+        options, error = self._download_options_from_body(body)
+        if error is not None:
+            self._respond(HTTPStatus.BAD_REQUEST, {"error": error})
+            return
 
         video = Video(title=url, url=url, options=options)
         video.queue_id = self.server.next_queue_id()
@@ -301,6 +313,11 @@ class _Handler(BaseHTTPRequestHandler):
             )
             return
 
+        options, error = self._download_options_from_body(body)
+        if error is not None:
+            self._respond(HTTPStatus.BAD_REQUEST, {"error": error})
+            return
+
         service = self.server.service
         known = {v.url for v in service.queued_videos()} | {v.url for v in service.active_videos()}
         queued = skipped = 0
@@ -316,7 +333,7 @@ class _Handler(BaseHTTPRequestHandler):
                 skipped += 1
                 continue
             known.add(url)
-            video = Video(title=url, url=url, options=DownloadOptions())
+            video = Video(title=url, url=url, options=replace(options))
             video.queue_id = self.server.next_queue_id()
             service.add_to_queue(video)
             queued += 1
@@ -345,22 +362,15 @@ class _Handler(BaseHTTPRequestHandler):
             output_root = Path(self.server.config.snapshot()["output_path"]).expanduser().resolve()
         deleted = 0
         freed = 0
-        for group in groups:
-            if not do_delete:
-                break
-            for extra in group.extras:
-                target = Path(extra.output_path).expanduser().resolve()
-                if output_root is None or not target.is_relative_to(output_root):
-                    logger.warning("Refusing to delete %s: it is outside the output folder", target)
-                    continue
-                try:
-                    target.unlink(missing_ok=True)
-                except OSError as exc:
-                    logger.warning("Could not delete %s: %s", target, exc)
-                    continue
-                store.remove_history(extra)
-                deleted += 1
-                freed += extra.file_size_bytes
+        warnings: list[str] = []
+        if do_delete:
+            deleted, freed = delete_duplicate_files(
+                groups,
+                store,
+                output_root=output_root,
+                restrict_to_output_root=True,
+                on_warning=warnings.append,
+            )
         payload: dict[str, object] = {
             "groups": [
                 {
@@ -374,6 +384,7 @@ class _Handler(BaseHTTPRequestHandler):
         if do_delete:
             payload["deleted"] = deleted
             payload["freed_bytes"] = freed
+            payload["warnings"] = warnings
         self._respond(HTTPStatus.OK, payload)
 
     def _settings(self, method: str) -> None:
@@ -419,6 +430,8 @@ class _Handler(BaseHTTPRequestHandler):
         for key, value in updates.items():
             config.set(key, value)
         config.save()
+        if "output_path" in updates and self.server.service is not None:
+            self.server.service.set_output_path(Path(str(updates["output_path"])))
         self._respond(HTTPStatus.OK, {"updated": sorted(body)})
 
     def _delete(self, entry_id: str) -> None:

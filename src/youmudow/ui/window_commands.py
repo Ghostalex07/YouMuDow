@@ -80,10 +80,13 @@ class WindowCommandsMixin:
             ),
         ):
             return
-        deleted, freed = self._controller.delete_duplicates(groups)
+        warnings: list[str] = []
+        deleted, freed = self._controller.delete_duplicates(groups, on_warning=warnings.append)
         self._set_status(
             t("Deleted {count} file(s), freed {size}", count=deleted, size=format_size(freed))
         )
+        if warnings:
+            messagebox.showwarning(t("Some duplicates were kept"), "\n".join(warnings))
 
     def _on_requeue_missing(self: Any) -> int:
         return cast("int", self._actions.requeue_missing())

@@ -64,7 +64,7 @@ ProgressCallback = Callable[[float, str], None]
 class YtdlpConfig:
     """Configuration for yt-dlp adapter."""
 
-    output_template: str = "%(title)s.%(ext)s"
+    output_template: str = "%(title)s [%(id)s].%(ext)s"
     format_preference: str = "best[ext=mp3]/best"
     audio_format: str = "mp3"
     audio_quality: str = "0"

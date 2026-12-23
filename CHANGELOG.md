@@ -44,6 +44,12 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- The HTTP API starts new downloads from the saved settings (format, quality,
+  subtitles, chapters...) and only overrides what the request specifies;
+  batches validate format/quality and clone the options per video, and
+  changing `output_path` also moves the running download service
+- Downloads keep the video id in their filename (`Title [id].ext`), so two
+  different videos with the same title no longer overwrite each other
 - `queue add` no longer crashes when the saved queue contains a corrupt entry;
   the unreadable entries are dropped instead of aborting the rewrite
 - The integration `pump()` helper lives in its own module so the unit and

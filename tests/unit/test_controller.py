@@ -1036,6 +1036,7 @@ def test_deleting_a_duplicate_removes_the_file_and_the_history_row(tmp_path):
 
     keep = _history_entry(tmp_path, "keep", 500, stamp="2026-01-02T00:00:00")
     extra = _history_entry(tmp_path, "extra", 500)
+    Path(keep.output_path).write_bytes(b"12345")
     Path(extra.output_path).write_bytes(b"12345")
     store = Mock()
     controller, *_ = _mocked_controller(library_store=store)
@@ -1081,3 +1082,45 @@ def test_a_file_that_vanishes_before_the_history_write_records_zero_bytes():
 
     assert history.add.call_args.kwargs["file_size_bytes"] == 0
     assert history.add.call_args.kwargs["output_path"] == "/out/gone.mp3"
+
+
+def test_history_path_matches_the_real_extracted_audio_file(tmp_path):
+    from youmudow.adapters.ytdlp_adapter import YtdlpAdapter
+    from youmudow.domain.models import DownloadOptions
+
+    adapter = YtdlpAdapter()
+    audio = tmp_path / "Song [abc123].mp3"
+
+    def fake_run(args, output_path, video, cancel_event, progress_callback):
+        audio.write_bytes(b"ID3 extracted audio")
+        return (0, [], [str(audio)], [])
+
+    video = Video(
+        title="Song",
+        url="https://example.com/watch?v=abc123",
+        options=DownloadOptions(file_format="mp3"),
+    )
+    with patch.object(adapter, "_run_process", side_effect=fake_run):
+        result = adapter.download(video, tmp_path)
+
+    assert result.status == DownloadStatus.DONE
+    assert result.path == audio
+
+    dl = Mock()
+    dl.get_output_path.return_value = tmp_path
+    dl.on_progress = Mock()
+    dl.on_complete = Mock()
+    hist = Mock()
+    AppController(
+        search_service=Mock(),
+        download_service=dl,
+        thumbnail_service=Mock(),
+        state_manager=Mock(),
+        history_service=hist,
+    )
+    with patch("youmudow.services.notification_service.notify"):
+        dl.on_complete.call_args[0][0](result)
+
+    assert hist.add.call_args.kwargs["output_path"] == str(audio)
+    assert hist.add.call_args.kwargs["file_size_bytes"] == len(b"ID3 extracted audio")
+    assert audio.is_file()
