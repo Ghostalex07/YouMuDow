@@ -233,3 +233,35 @@ def test_a_failing_pip_process_reports_the_error(monkeypatch):
     env.repair_youtube_environment(lambda message: None, errors.append)
 
     assert errors and "no pip" in errors[0]
+
+
+class TestFrozenBuild:
+    def test_install_ejs_scripts_never_runs_pip_in_a_frozen_build(self, monkeypatch):
+        from youmudow.services import environment_service as env
+
+        monkeypatch.setattr(env.sys, "frozen", True, raising=False)
+        done = threading.Event()
+        on_success = Mock()
+        on_error = Mock(side_effect=lambda *_a, **_k: done.set())
+        with patch("youmudow.services.environment_service.run_capture") as run:
+            env.install_ejs_scripts(on_success, on_error)
+            assert done.wait(3), "the callback never fired"
+        run.assert_not_called()
+        on_success.assert_not_called()
+        message = on_error.call_args[0][0]
+        assert "standalone" in message
+        assert "pip install" in message and "yt-dlp" in message
+
+    def test_repair_youtube_environment_never_runs_pip_in_a_frozen_build(self, monkeypatch):
+        from youmudow.services import environment_service as env
+
+        monkeypatch.setattr(env.sys, "frozen", True, raising=False)
+        done = threading.Event()
+        on_success = Mock()
+        on_error = Mock(side_effect=lambda *_a, **_k: done.set())
+        with patch("youmudow.services.environment_service.run_capture") as run:
+            env.repair_youtube_environment(on_success, on_error)
+            assert done.wait(3), "the callback never fired"
+        run.assert_not_called()
+        on_success.assert_not_called()
+        assert "yt-dlp" in on_error.call_args[0][0]

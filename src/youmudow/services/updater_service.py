@@ -8,6 +8,7 @@ from collections.abc import Callable
 
 from youmudow.adapters.ytdlp_process import run_capture
 from youmudow.domain.exceptions import YtDlpNotFoundError
+from youmudow.services.environment_service import FROZEN_UPDATE_HINT
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,10 @@ def update_ytdlp(
         except (OSError, subprocess.SubprocessError) as e:
             logger.warning("yt-dlp self-update failed: %s", e)
             binary_error = str(e)
+
+        if getattr(sys, "frozen", False):
+            on_error(f"{FROZEN_UPDATE_HINT} (self-update failed: {binary_error})")
+            return
 
         try:
             result = run_capture(
