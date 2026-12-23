@@ -75,7 +75,7 @@ class TestYtdlpConfig:
 
     def test_default_values(self):
         config = YtdlpConfig()
-        assert config.output_template == "%(title)s.%(ext)s"
+        assert config.output_template == "%(title)s [%(id)s].%(ext)s"
         assert config.audio_format == "mp3"
         assert config.download_timeout == 300
         assert config.max_retries == 2
@@ -443,6 +443,14 @@ class TestResolveOutputFile:
         (tmp_path / "Song.mp3").write_text("x")
         os.utime(tmp_path / "Song.mp3", (9_000_000_000, 9_000_000_000))
         assert resolve_output_file(tmp_path, "Song", preexisting) is None
+
+    def test_matches_an_output_name_that_includes_the_video_id(self, tmp_path):
+        (tmp_path / "Song [abc123].mp3").write_text("new")
+        newer = tmp_path / "other.mp3"
+        newer.write_text("noise")
+        os.utime(newer, (9_000_000_000, 9_000_000_000))
+        result = resolve_output_file(tmp_path, "Song", set())
+        assert result == tmp_path / "Song [abc123].mp3"
 
     def test_returns_new_file_with_any_stem(self, tmp_path):
         (tmp_path / "other.mp3").write_text("x")
