@@ -572,6 +572,7 @@ def _cmd_library_stats(args: argparse.Namespace, config: AppConfig) -> int:
 def _cmd_library_duplicates(args: argparse.Namespace, config: AppConfig) -> int:
     from youmudow.domain.duplicates import find_duplicate_groups
     from youmudow.domain.sizes import format_size
+    from youmudow.services.duplicate_cleanup import delete_duplicate_files
 
     store = _open_cli_store()
     if store is None:
@@ -582,16 +583,11 @@ def _cmd_library_duplicates(args: argparse.Namespace, config: AppConfig) -> int:
     try:
         groups = find_duplicate_groups(store.history())
         if args.do_delete:
-            for group in groups:
-                for extra in group.extras:
-                    try:
-                        Path(extra.output_path).unlink(missing_ok=True)
-                    except OSError as exc:
-                        print(f"Could not delete {extra.output_path}: {exc}", file=sys.stderr)
-                        continue
-                    store.remove_history(extra)
-                    deleted += 1
-                    freed += extra.file_size_bytes
+            deleted, freed = delete_duplicate_files(
+                groups,
+                store,
+                on_warning=lambda message: print(message, file=sys.stderr),
+            )
     finally:
         store.close()
 

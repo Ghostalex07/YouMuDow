@@ -2035,3 +2035,39 @@ class TestCliRemainingPaths:
 
         assert cli.main(["queue", "rm", "https://x.test/a"]) == 0
         assert "Removed 1" in capsys.readouterr().out
+
+
+def test_library_duplicates_reports_kept_files_on_stderr(tmp_path, monkeypatch, capsys):
+    from youmudow import cli, paths
+    from youmudow.domain.models import HistoryEntry
+    from youmudow.services.library_store import LibraryStore
+
+    db = tmp_path / "lib.db"
+    monkeypatch.setattr(paths, "database_file", lambda: db)
+    store = LibraryStore(db)
+    keep = tmp_path / "keep.mp3"
+    keep.write_bytes(b"k" * 100)
+    extra = tmp_path / "extra.mp3"
+    extra.write_bytes(b"x" * 100)
+    for title, path, when in (
+        ("Keep", keep, "2026-12-02T10:00:00+00:00"),
+        ("Extra", extra, "2026-12-01T10:00:00+00:00"),
+    ):
+        store.add_history(
+            HistoryEntry(
+                title=title,
+                url=f"https://x.test/{title}",
+                uploader="U",
+                file_format="mp3",
+                output_path=str(path),
+                downloaded_at=when,
+                file_size_bytes=100,
+                duration=30,
+            )
+        )
+    store.close()
+
+    assert cli.main(["library", "duplicates", "--delete"]) == 0
+    captured = capsys.readouterr()
+    assert "content differs" in captured.err
+    assert extra.exists()

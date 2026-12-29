@@ -728,7 +728,9 @@ def test_accepting_the_duplicate_cleanup_deletes_and_reports(main_window, monkey
 
     window._on_find_duplicates()
 
-    controller.delete_duplicates.assert_called_once_with([group])
+    controller.delete_duplicates.assert_called_once()
+    assert controller.delete_duplicates.call_args.args == ([group],)
+    assert callable(controller.delete_duplicates.call_args.kwargs["on_warning"])
     assert "1" in window._status_bar.status
 
 
@@ -1248,3 +1250,30 @@ class TestSeveralUrlsAtOnce:
 
         assert window._search_bar.search_var.get() == "https://x.test/a"
         search.assert_called_once()
+
+
+def test_kept_duplicate_warnings_are_shown_to_the_user(main_window, monkeypatch):
+    window, controller = main_window
+    group = Mock(reclaim_bytes=2048, extras=[object()])
+    controller.find_duplicates.return_value = [group]
+    warnings_seen: list[str] = []
+    controller.delete_duplicates.return_value = (0, 0)
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr("youmudow.ui.window_commands.messagebox.askyesno", lambda *a, **k: True)
+    monkeypatch.setattr(
+        "youmudow.ui.window_commands.messagebox.showwarning",
+        lambda title, message: shown.append((title, message)),
+    )
+
+    def delete(groups, *, on_warning=None):
+        on_warning("Refusing to delete /x/extra.mp3: its content differs from /x/keep.mp3")
+        warnings_seen.append("called")
+        return 0, 0
+
+    controller.delete_duplicates.side_effect = delete
+
+    window._on_find_duplicates()
+
+    assert warnings_seen == ["called"]
+    assert len(shown) == 1
+    assert "content differs" in shown[0][1]

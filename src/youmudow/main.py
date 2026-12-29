@@ -1,6 +1,7 @@
 """Main entry point for YouMuDow application."""
 
 import logging
+import sys
 
 from youmudow.app.config import CONFIG_DIR, AppConfig
 from youmudow.app.instance_lock import InstanceBusy, InstanceLock
@@ -12,8 +13,8 @@ from youmudow.ui import MainWindow
 logger = logging.getLogger(__name__)
 
 
-def main() -> None:
-    """Run the YouMuDow application."""
+def main() -> int:
+    """Run the YouMuDow application; returns the process exit code."""
     config = AppConfig()
     set_language(resolve_language(config.get_str("language", "auto")))
     setup_logging(
@@ -26,7 +27,7 @@ def main() -> None:
         lock.acquire()
     except InstanceBusy:
         logger.error("Another YouMuDow instance is already running; exiting")
-        return
+        return 1
     try:
         controller = build_services(config).controller
 
@@ -42,7 +43,8 @@ def main() -> None:
         window.run()
     finally:
         lock.release()
+    return 0
 
 
 if __name__ == "__main__":  # pragma: no cover - process entry point
-    main()
+    sys.exit(main())

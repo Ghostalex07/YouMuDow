@@ -54,7 +54,7 @@ def test_main_builds_the_services_and_runs_the_window(monkeypatch, wired):
         main_module, "build_services", Mock(return_value=Mock(controller=controller))
     )
 
-    main_module.main()
+    assert main_module.main() == 0
 
     controller.set_output_path.assert_called_once_with(config.output_path)
     wired.run.assert_called_once()
@@ -73,7 +73,7 @@ def test_a_second_instance_exits_without_building_the_services(monkeypatch, wire
 
     monkeypatch.setattr(main_module, "InstanceLock", BusyLock)
 
-    main_module.main()
+    assert main_module.main() == 1
 
     build.assert_not_called()
     wired.run.assert_not_called()
@@ -84,8 +84,21 @@ def test_running_the_package_with_dash_m_calls_main(monkeypatch):
     import runpy
 
     called = []
-    monkeypatch.setattr(main_module, "main", lambda: called.append(1))
 
-    runpy.run_module("youmudow", run_name="__main__", alter_sys=True)
+    def fake_main() -> int:
+        called.append(1)
+        return 0
+
+    monkeypatch.setattr(main_module, "main", fake_main)
+
+    with pytest.raises(SystemExit) as info:
+        runpy.run_module("youmudow", run_name="__main__", alter_sys=True)
 
     assert called == [1]
+    assert info.value.code == 0
+
+
+def test_the_gui_script_propagates_main_exit_code():
+    source = Path(main_module.__file__).read_text(encoding="utf-8")
+    assert 'if __name__ == "__main__":' in source
+    assert "sys.exit(main())" in source

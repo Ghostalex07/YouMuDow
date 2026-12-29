@@ -85,8 +85,9 @@ output folder, default format/quality, cookie options, window geometry,
 `playlist_limit`, `max_retries`, `minimize_to_tray` and `notify_when_done`
 (disable the desktop notification shown when the queue drains).
 
-Besides `config.json` the app keeps `queue.json` (pending queue), `history.json`
-(download history) and `youmudow.log`.
+Besides `config.json` the app keeps `youmudow.db` (SQLite: history, pending
+queue and subscriptions) and `youmudow.log`. `queue.json` and `history.json`
+belong to older versions and are imported once into `youmudow.db`.
 
 ## Diagnostics
 

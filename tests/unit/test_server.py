@@ -482,8 +482,8 @@ def test_duplicate_cleanup_refuses_to_delete_outside_the_output_folder(server):
     output_dir.mkdir()
     inside = output_dir / "inside.mp3"
     outside = folder / "outside.mp3"
-    inside.write_bytes(b"inside")
-    outside.write_bytes(b"outside")
+    inside.write_bytes(b"dup123")
+    outside.write_bytes(b"dup123")
     config.set("output_path", str(output_dir))
     config.save()
 
@@ -1121,3 +1121,82 @@ def test_duplicates_without_a_server_configuration_have_no_deletion_root(tmp_pat
         httpd.server_close()
         service.stop()
         store.close()
+
+
+def test_duplicates_delete_reports_warnings_for_kept_files(server):
+    base, _service, store, config, folder = server
+    config.set("output_path", str(folder))
+    config.save()
+    keep_a = _seed(store, folder, "keep-a.mp3", 100, 30, "2026-12-02T10:00:00+00:00")
+    extra_a = _seed(store, folder, "extra-a.mp3", 100, 30, "2026-12-01T10:00:00+00:00")
+    keep_a.write_bytes(b"k" * 100)
+    extra_a.write_bytes(b"x" * 100)
+    keep_b = _seed(store, folder, "keep-b.mp3", 200, 40, "2026-12-04T10:00:00+00:00")
+    extra_b = _seed(store, folder, "extra-b.mp3", 200, 40, "2026-12-03T10:00:00+00:00")
+    keep_b.unlink()
+
+    status, payload = call(base, "POST", "/api/library/duplicates", {"delete": True})
+
+    assert status == 200
+    assert payload["deleted"] == 0
+    assert extra_a.exists() and extra_b.exists()
+    assert any("content differs" in warning for warning in payload["warnings"])
+    assert any("kept copy is missing" in warning for warning in payload["warnings"])
+
+
+def test_enqueue_starts_from_the_saved_settings_and_overrides_what_the_body_says(server):
+    base, service, _store, config, _folder = server
+    config.set("format", "flac")
+    config.set("quality", "720p")
+    config.set("split_chapters", True)
+
+    status, _payload = call(base, "POST", "/api/downloads", {"url": "https://x.test/a"})
+    assert status == 202
+    options = service.queued_videos()[0].options
+    assert options.file_format == "flac"
+    assert options.quality == "720p"
+    assert options.split_chapters is True
+
+    status, _payload = call(
+        base, "POST", "/api/downloads", {"url": "https://x.test/b", "format": "mp3"}
+    )
+    assert status == 202
+    options = service.queued_videos()[-1].options
+    assert options.file_format == "mp3"
+    assert options.quality == "720p"
+
+
+def test_batch_uses_the_saved_settings_with_an_independent_copy_per_video(server):
+    base, service, _store, config, _folder = server
+    config.set("format", "m4a")
+
+    status, _payload = call(
+        base, "POST", "/api/downloads/batch", {"urls": ["https://x.test/a", "https://x.test/b"]}
+    )
+    assert status == 202
+    videos = service.queued_videos()
+    assert [v.options.file_format for v in videos] == ["m4a", "m4a"]
+    assert videos[0].options is not videos[1].options
+
+
+def test_batch_rejects_unknown_formats_and_qualities_before_queueing_anything(server):
+    base, service, *_ = server
+    status, payload = call(
+        base, "POST", "/api/downloads/batch", {"urls": ["https://x.test/a"], "format": "nope"}
+    )
+    assert status == 400
+    assert "format" in payload["error"]
+    status, payload = call(
+        base, "POST", "/api/downloads/batch", {"urls": ["https://x.test/a"], "quality": "nope"}
+    )
+    assert status == 400
+    assert "quality" in payload["error"]
+    assert service.queued_videos() == []
+
+
+def test_patching_the_output_path_moves_the_download_service(server, tmp_path):
+    base, service, _store, _config, _folder = server
+    target = tmp_path / "music"
+    status, _payload = call(base, "PATCH", "/api/settings", {"output_path": str(target)})
+    assert status == 200
+    assert service.get_output_path() == target

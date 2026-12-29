@@ -177,5 +177,7 @@ def test_accepting_the_duplicate_cleanup_deletes_and_reports():
     with patch("youmudow.ui.window_commands.messagebox.askyesno", return_value=True):
         WindowCommandsMixin._on_find_duplicates(window)
 
-    window._controller.delete_duplicates.assert_called_once_with([group])
+    window._controller.delete_duplicates.assert_called_once()
+    assert window._controller.delete_duplicates.call_args.args == ([group],)
+    assert callable(window._controller.delete_duplicates.call_args.kwargs["on_warning"])
     assert "Deleted 2 file(s)" in window._set_status.call_args.args[0]

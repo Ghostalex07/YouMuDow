@@ -30,6 +30,15 @@ logger = logging.getLogger(__name__)
 _EJS_MODULE = "yt_dlp_ejs"
 _PIP_TARGET = "yt-dlp[default]"
 
+# In a PyInstaller build ``sys.executable`` is YouMuDow itself, so running
+# ``sys.executable -m pip`` would launch the app again instead of Python's pip.
+# Refuse clearly and tell the user how to update yt-dlp by hand.
+FROZEN_UPDATE_HINT = (
+    "This standalone YouMuDow build cannot update yt-dlp itself. "
+    'Update it manually from a terminal with "pip install -U "yt-dlp[default]"" '
+    'or "yt-dlp -U", then restart YouMuDow.'
+)
+
 
 def is_ejs_installed() -> bool:
     """Return True when the ``yt-dlp-ejs`` challenge solver scripts are present."""
@@ -60,6 +69,9 @@ def install_ejs_scripts(
     """
 
     def _do() -> None:
+        if getattr(sys, "frozen", False):
+            on_error(FROZEN_UPDATE_HINT)
+            return
         try:
             result = run_capture(
                 [sys.executable, "-m", "pip", "install", "--upgrade", _PIP_TARGET],
@@ -88,6 +100,9 @@ def repair_youtube_environment(
     """
 
     def _do() -> None:
+        if getattr(sys, "frozen", False):
+            on_error(FROZEN_UPDATE_HINT)
+            return
         cleared = clear_ytdlp_cache()
         try:
             result = run_capture(

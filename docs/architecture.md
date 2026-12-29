@@ -112,7 +112,7 @@ Business logic that coordinates adapters and domain objects.
   `find_entry_index`).
 - `download_worker.py` — `DownloadWorker`: one download from start to finish,
   including the retry loop with a cancel-aware backoff wait.
-- `queue_store.py` — serialises the pending queue to `queue.json` and back
+- `queue_store.py` — serialises queue rows for SQLite and the legacy `queue.json`
   (`Video` <-> JSON), dropping volatile cookie fields.
 - `download_events.py` — `DownloadEventType`, `DownloadProgress`,
   `DownloadEvent`, the progress/event vocabulary shared with `app/state.py`.

@@ -39,7 +39,9 @@ def resolve_output_file(
         return None
 
     candidates = new_files
-    title_matches = [p for p in new_files if p.stem == safe_title]
+    title_matches = [
+        p for p in new_files if p.stem == safe_title or p.stem.startswith(f"{safe_title} [")
+    ]
     if title_matches:
         candidates = title_matches
     if not candidates:

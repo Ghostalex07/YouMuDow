@@ -22,14 +22,11 @@ builds bit a bit reproducibles con PyInstaller, E2E con red en cada PR, macOS
 y Windows Job Objects (requiere la API `Win32_Job`; en POSIX el grupo de
 procesos ya cubre el caso).
 
-## Cobertura de tests (2026-12-14)
+## Estado de la cobertura (2026-12-15)
 
-La suite cubre el 97 % de las sentencias. Las líneas que quedan son casi todas
-ramas defensivas de Tk (`after_cancel`/`configure` sobre widgets ya destruidos,
-guards `is not None` de la ventana) y `except` de cierre de procesos; cubrirlas
-requiere mocks tan profundos que el test deja de probar comportamiento. El plan
-para llegar al 100 % es marcarlas con `# pragma: no cover` y su motivo, medir
-solo sentencias (sin `--cov-branch`) y subir `fail_under` entonces.
+La suite cubre el 100 % de las sentencias y el gate `fail_under = 100` se mide
+sin `--cov-branch`. Solo quedan los `# pragma: no cover` con motivo explícito
+(código inalcanzable o dependiente de la plataforma).
 
 
 > Punto de partida: `main` @ `2edf772` (merge del PR #35, 2026-11-13).
@@ -39,7 +36,7 @@ solo sentencias (sin `--cov-branch`) y subir `fail_under` entonces.
 > durante el trabajo. No es una lista de deseos: todo lo marcado como **verificado**
 > se comprobó en el código o en una ejecución real.
 
-## Estado actual (2026-12-13, 1.31.7) — leer esto primero
+## Estado anterior (2026-12-13, 1.31.7) — histórico
 
 Hecho en esta ronda:
 
@@ -57,7 +54,7 @@ Sigue pendiente: firma de Windows (necesita certificado), builds bit a bit
 reproducibles (PyInstaller no lo garantiza), descargas E2E en CI (red y
 servicios externos) y macOS (fuera por decisión del proyecto).
 
-## Estado actual (2026-12-13, 1.31.6) — leer esto primero
+## Estado anterior (2026-12-13, 1.31.6) — histórico
 
 Hecho en la rama `chore/backlog-1.31.6`:
 

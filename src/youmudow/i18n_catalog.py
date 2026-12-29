@@ -132,6 +132,7 @@ _ES: dict[str, str] = {
         "¿Borrar {count} archivo(s) duplicado(s) para liberar {size}?"
     ),
     "Deleted {count} file(s), freed {size}": "Borrados {count} archivo(s), {size} liberados",
+    "Some duplicates were kept": "Algunos duplicados se conservaron",
     "Shut down when finished": "Apagar al terminar",
     "The computer will shut down when the queue finishes": (
         "El equipo se apagará cuando termine la cola"
